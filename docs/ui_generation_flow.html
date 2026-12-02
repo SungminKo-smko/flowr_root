@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FLOWR.ui 분자 생성 흐름</title>
+<style>
+  :root {
+    --bg: #fbfaf8;
+    --fg: #1c1b19;
+    --muted: #6b6762;
+    --rule: #d8d4cd;
+    --panel: #f3f1ed;
+    --warn: #b23c17;
+    --ok: #1f6f4a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171a;
+      --fg: #e9e7e3;
+      --muted: #9c9790;
+      --rule: #343438;
+      --panel: #202024;
+      --warn: #f08a5d;
+      --ok: #6cc49a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0 auto; padding: 48px 28px 96px; max-width: 1180px;
+    background: var(--bg); color: var(--fg);
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo",
+          "Noto Sans KR", sans-serif;
+  }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 8px; letter-spacing: -0.01em; }
+  h2 {
+    font-size: 21px; margin: 56px 0 14px; padding-top: 18px;
+    border-top: 1px solid var(--rule);
+  }
+  h3 { font-size: 16px; margin: 30px 0 8px; }
+  p { margin: 0 0 12px; }
+  .lede { color: var(--muted); font-size: 16px; max-width: 76ch; }
+  code {
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--panel); padding: 1px 5px; border-radius: 4px;
+  }
+  figure { margin: 24px 0 8px; }
+  svg { max-width: 100%; height: auto; display: block; }
+  figcaption {
+    color: var(--muted); font-size: 13.5px; margin-top: 10px;
+    padding-left: 2px; max-width: 86ch;
+  }
+  table {
+    border-collapse: collapse; width: 100%; margin: 14px 0 6px; font-size: 13.5px;
+  }
+  th, td {
+    border-bottom: 1px solid var(--rule); padding: 7px 10px;
+    text-align: left; vertical-align: top;
+  }
+  th { font-weight: 600; white-space: nowrap; }
+  thead th { border-bottom: 2px solid var(--rule); }
+  td code { font-size: 12px; }
+  .warn { color: var(--warn); font-weight: 600; }
+  .note {
+    background: var(--panel); border-left: 3px solid var(--warn);
+    padding: 12px 16px; margin: 18px 0; font-size: 14.5px;
+  }
+  .note p:last-child { margin-bottom: 0; }
+  ul { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 5px; }
+  footer {
+    margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--rule);
+    color: var(--muted); font-size: 13px;
+  }
+</style>
+</head>
+<body>
+
+<h1>FLOWR.ui 분자 생성 흐름</h1>
+<p class="lede">
+브라우저에서 <strong>Generate Ligands</strong>를 누르면 무엇이 어떤 순서로 움직이는지, 그리고 사이드바의
+각 옵션이 어디에서 실제로 소비되는지를 코드에서 추적해 그린 그림입니다. 모든 상자와 표에 실제 함수명과
+<code>파일:행</code>을 달았습니다.
+</p>
+
+<h2>1. 전체 구조: 네 개의 층</h2>
+
+<figure>
+<svg viewBox="0 0 1120 470" role="img"
+     aria-label="브라우저, 프론트엔드 서버, GPU 워커, flowr 코어 네 층을 지나는 생성 요청의 흐름. 서버는 요청을 즉시 반환하고 백그라운드 스레드가 워커로 전달하며, 워커는 서버에서 파일을 직접 내려받고, 서버가 워커를 2초마다 폴링해 결과를 JOBS에 채운다.">
+  <defs>
+    <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g font-size="13" fill="currentColor" font-weight="600">
+    <text x="147" y="24" text-anchor="middle">브라우저</text>
+    <text x="422" y="24" text-anchor="middle">프론트엔드 서버 (CPU)</text>
+    <text x="697" y="24" text-anchor="middle">GPU 워커</text>
+    <text x="972" y="24" text-anchor="middle">flowr 코어</text>
+  </g>
+  <g font-size="11" fill="currentColor" opacity="0.6">
+    <text x="147" y="40" text-anchor="middle">app.js</text>
+    <text x="422" y="40" text-anchor="middle">server.py · :8787</text>
+    <text x="697" y="40" text-anchor="middle">worker.py · :8788</text>
+    <text x="972" y="40" text-anchor="middle">flowr/*</text>
+  </g>
+
+  <g fill="none" stroke="currentColor" stroke-width="1" opacity="0.25">
+    <rect x="20" y="50" width="255" height="400" rx="8"/>
+    <rect x="295" y="50" width="255" height="400" rx="8"/>
+    <rect x="570" y="50" width="255" height="400" rx="8"/>
+    <rect x="845" y="50" width="255" height="400" rx="8"/>
+  </g>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.4">
+    <rect x="34" y="68" width="227" height="46" rx="5"/>
+    <rect x="34" y="150" width="227" height="34" rx="5"/>
+    <rect x="34" y="300" width="227" height="46" rx="5"/>
+    <rect x="34" y="386" width="227" height="46" rx="5"/>
+
+    <rect x="309" y="68" width="227" height="46" rx="5"/>
+    <rect x="309" y="138" width="227" height="46" rx="5"/>
+    <rect x="309" y="208" width="227" height="34" rx="5"/>
+    <rect x="309" y="300" width="227" height="46" rx="5"/>
+    <rect x="309" y="386" width="227" height="46" rx="5"/>
+
+    <rect x="584" y="68" width="227" height="46" rx="5"/>
+    <rect x="584" y="138" width="227" height="34" rx="5"/>
+    <rect x="584" y="196" width="227" height="46" rx="5"/>
+    <rect x="584" y="266" width="227" height="46" rx="5"/>
+    <rect x="584" y="336" width="227" height="46" rx="5"/>
+
+    <rect x="859" y="196" width="227" height="46" rx="5"/>
+    <rect x="859" y="266" width="227" height="46" rx="5"/>
+    <rect x="859" y="336" width="227" height="46" rx="5"/>
+  </g>
+
+  <g font-size="12" fill="currentColor">
+    <text x="48" y="86">옵션 수집 · 페이로드 조립</text>
+    <text x="48" y="103" font-size="11" opacity="0.7">startGeneration() app.js:3287</text>
+
+    <text x="48" y="171">34개 필드 JSON</text>
+
+    <text x="48" y="318">진행률 폴링</text>
+    <text x="48" y="335" font-size="11" opacity="0.7">pollGeneration() app.js:3684</text>
+
+    <text x="48" y="404">결과 · 3D 렌더</text>
+    <text x="48" y="421" font-size="11" opacity="0.7">renderResults()</text>
+
+    <text x="323" y="86">검증 · 잡 상태 초기화</text>
+    <text x="323" y="103" font-size="11" opacity="0.7">GenerationRequest :774 / :3382</text>
+
+    <text x="323" y="156">백그라운드 스레드</text>
+    <text x="323" y="173" font-size="11" opacity="0.7">_proxy_generation :1661</text>
+
+    <text x="323" y="229" font-size="11" opacity="0.7">_build_base_worker_payload :1543</text>
+
+    <text x="323" y="318">워커 폴링 2초</text>
+    <text x="323" y="335" font-size="11" opacity="0.7">_poll_worker_loop :1592</text>
+
+    <text x="323" y="404">JOBS[job_id]</text>
+    <text x="323" y="421" font-size="11" opacity="0.7">results · metrics · progress</text>
+
+    <text x="598" y="86">큐 + 세마포어</text>
+    <text x="598" y="103" font-size="11" opacity="0.7">/generate :3844 → 스레드 :3248</text>
+
+    <text x="598" y="159" font-size="11" opacity="0.7">단백질 · 리간드 · prior 내려받기</text>
+
+    <text x="598" y="214">모델 로드 (캐시)</text>
+    <text x="598" y="231" font-size="11" opacity="0.7">_load_model_if_needed :377</text>
+
+    <text x="598" y="284">샘플링 루프 → 그림 3</text>
+    <text x="598" y="301" font-size="11" opacity="0.7">_run_flowr_generation :1776</text>
+
+    <text x="598" y="354">후처리 · 결과 dict</text>
+    <text x="598" y="371" font-size="11" opacity="0.7">_build_result_dicts :1428</text>
+
+    <text x="873" y="214">load_model</text>
+    <text x="873" y="231" font-size="11" opacity="0.7">scriptutil.py:1422</text>
+
+    <text x="873" y="284">Interpolant · Integrator</text>
+    <text x="873" y="301" font-size="11" opacity="0.7">ComplexInterpolant · :1735</text>
+
+    <text x="873" y="354">LigandPocketCFM._generate</text>
+    <text x="873" y="371" font-size="11" opacity="0.7">fm_pocket.py:1617</text>
+  </g>
+
+  <g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#a1)">
+    <path d="M 147 114 L 147 150"/>
+    <path d="M 261 167 L 309 167 L 309 150"/>
+    <path d="M 422 114 L 422 138"/>
+    <path d="M 422 184 L 422 208"/>
+    <path d="M 536 225 L 584 225 L 584 114"/>
+    <path d="M 697 114 L 697 138"/>
+    <path d="M 697 172 L 697 196"/>
+    <path d="M 697 242 L 697 266"/>
+    <path d="M 697 312 L 697 336"/>
+    <path d="M 811 219 L 859 219"/>
+    <path d="M 811 289 L 859 289"/>
+    <path d="M 811 359 L 859 359"/>
+    <path d="M 584 155 L 536 155"/>
+    <path d="M 584 289 L 536 289"/>
+    <path d="M 309 323 L 261 323"/>
+    <path d="M 147 346 L 147 386"/>
+  </g>
+
+  <g font-size="10.5" fill="currentColor" opacity="0.85">
+    <text x="153" y="137">POST /generate</text>
+    <text x="283" y="162" text-anchor="end">202 즉시</text>
+    <text x="428" y="131">스레드 시작</text>
+    <text x="428" y="201">필드 재조립</text>
+    <text x="560" y="243" text-anchor="middle">POST /generate</text>
+    <text x="560" y="150" text-anchor="middle">GET /files/…</text>
+    <text x="560" y="284" text-anchor="middle">GET /job/{id}</text>
+    <text x="285" y="316" text-anchor="end">GET /job/{id}</text>
+    <text x="153" y="372">결과 읽기</text>
+  </g>
+
+  <text x="400" y="266" font-size="10.5" fill="currentColor" opacity="0.8">
+    34개 필드 전부 중계 — seed 포함 (2026-12 수정)
+  </text>
+</svg>
+<figcaption>
+생성 요청은 네 층을 지난다. <code>POST /generate</code>는 <strong>블로킹하지 않는다</strong>: 서버는 검증만 하고
+백그라운드 스레드를 띄워 즉시 응답한다(<code>server.py:3492-3497</code>). 파일 전달은 밀어넣기가 아니라
+<strong>끌어오기</strong>다 — 워커가 HMAC 토큰이 붙은 <code>GET /files/{job_id}/{filename}</code>으로 직접 내려받는다
+(<code>server.py:443</code>, <code>:2064</code>). 브라우저는 워커와 직접 말하지 않는다: 서버 스레드가 워커를 2초마다
+폴링해 <code>JOBS</code>에 결과를 채우고, 브라우저는 그 <code>JOBS</code>만 읽는다. <code>seed</code>를 비롯한 모든 설정이 이 경로로 중계된다 —
+전에는 <code>seed</code>만 빠져 있었다(6절).
+</figcaption>
+</figure>
+
+<h3>워커는 어디서 뜨는가</h3>
+<p>
+요청마다 결정되지 않는다. 프로세스 환경변수 <code>FLOWR_WORKER_MODE</code>(<code>server.py:176</code>) 하나로 갈린다.
+<code>static</code>(기본값)이면 서버는 워커를 <strong>절대 띄우지 않고</strong> <code>WORKER_URL</code>만 돌려준다
+(<code>:1388</code>) — 이 맥북처럼 <code>run_local.sh</code>가 워커를 따로 띄워 둔 경우다.
+<code>slurm</code>이면 <code>_submit_slurm_worker</code>(<code>:1285</code>)가 <code>sbatch</code>로 GPU 잡을 제출하고
+<code>squeue</code>로 노드를 찾아 <code>/health</code>가 응답할 때까지 3초마다 기다린다(<code>:1419</code>).
+유휴 종료는 서버가 아니라 <strong>워커 쪽</strong>에 있다(<code>worker.py:3924</code>, HPC 기본 120초).
+</p>
+
+<h2>2. 단계와 진행률</h2>
+
+<figure>
+<svg viewBox="0 0 1120 250" role="img"
+     aria-label="0퍼센트 큐 대기부터 100퍼센트 완료까지 워커가 설정하는 진행률 단계. 샘플링이 10에서 85퍼센트를 차지하고 후처리 92, 결과 생성 96퍼센트.">
+  <defs>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <line x1="40" y1="120" x2="1080" y2="120" stroke="currentColor"
+        stroke-width="1.4" marker-end="url(#a2)"/>
+
+  <g stroke="currentColor" stroke-width="1.4">
+    <line x1="40" y1="110" x2="40" y2="130"/>
+    <line x1="144" y1="110" x2="144" y2="130"/>
+    <line x1="248" y1="110" x2="248" y2="130"/>
+    <line x1="352" y1="110" x2="352" y2="130"/>
+    <line x1="456" y1="110" x2="456" y2="130"/>
+    <line x1="820" y1="110" x2="820" y2="130"/>
+    <line x1="924" y1="110" x2="924" y2="130"/>
+    <line x1="1028" y1="110" x2="1028" y2="130"/>
+  </g>
+
+  <rect x="456" y="104" width="364" height="32" rx="4" fill="none"
+        stroke="currentColor" stroke-width="1.4"/>
+  <text x="638" y="124" font-size="12.5" fill="currentColor" text-anchor="middle">샘플링 루프</text>
+
+  <g font-size="12" fill="currentColor" font-weight="600">
+    <text x="40" y="100" text-anchor="middle">0</text>
+    <text x="144" y="100" text-anchor="middle">2</text>
+    <text x="248" y="100" text-anchor="middle">3 · 5</text>
+    <text x="352" y="100" text-anchor="middle">—</text>
+    <text x="456" y="100" text-anchor="middle">10</text>
+    <text x="820" y="100" text-anchor="middle">85</text>
+    <text x="924" y="100" text-anchor="middle">92</text>
+    <text x="1028" y="100" text-anchor="middle">96</text>
+    <text x="1080" y="100" text-anchor="middle">100</text>
+  </g>
+
+  <g font-size="11.5" fill="currentColor">
+    <text x="40" y="156" text-anchor="middle">queued</text>
+    <text x="144" y="156" text-anchor="middle">generating</text>
+    <text x="248" y="156" text-anchor="middle">파일 수신</text>
+    <text x="352" y="156" text-anchor="middle">loading_model</text>
+    <text x="924" y="156" text-anchor="middle">후처리</text>
+    <text x="1028" y="156" text-anchor="middle">결과 dict</text>
+    <text x="1080" y="156" text-anchor="end">completed</text>
+  </g>
+  <g font-size="10.5" fill="currentColor" opacity="0.7">
+    <text x="40" y="174" text-anchor="middle">세마포어 최대 600초</text>
+    <text x="248" y="174" text-anchor="middle">단백질·리간드·ADME</text>
+    <text x="352" y="174" text-anchor="middle">체크포인트 캐시 비교</text>
+    <text x="924" y="174" text-anchor="middle">Hs · 포켓 최적화</text>
+    <text x="924" y="190" text-anchor="middle">strain · PoseBusters</text>
+    <text x="1028" y="174" text-anchor="middle">친화도 주입</text>
+  </g>
+
+  <text x="638" y="62" font-size="11.5" fill="currentColor" text-anchor="middle" opacity="0.85">
+    진행률 = 10 + 75 × (완료 배치 / 추정 전체), 상한 85
+  </text>
+  <text x="638" y="80" font-size="10.5" fill="currentColor" text-anchor="middle" opacity="0.7">
+    worker.py:2058 · 추정값이라 루프가 늘어나면 85에 붙어 멈춘 듯 보인다
+  </text>
+
+  <text x="40" y="222" font-size="11" fill="currentColor" opacity="0.7">
+    실패 시 progress=0 (worker.py:3505, :3519) · 취소 시 status=cancelled (:3754)
+  </text>
+</svg>
+<figcaption>
+워커가 <code>job["progress"]</code>에 쓰는 값. 서버는 이 값을 단조 증가로만 반영한다
+(<code>job["progress"] = max(기존, 워커값)</code>, <code>server.py:1592</code> 루프). 샘플링이 10–85%를 차지하는데,
+분모가 <em>추정 반복 수</em>라서 필터가 분자를 많이 버리면 루프가 늘어나고 진행률은 85%에서 더 움직이지 않는다.
+</figcaption>
+</figure>
+
+<h2>3. 샘플링 루프와 필터 순서</h2>
+
+<figure>
+<svg viewBox="0 0 1120 640" role="img"
+     aria-label="목표 개수를 채울 때까지 반복하는 샘플링 루프. 매 반복마다 시드를 바꿔 데이터로더를 만들고, ODE 적분과 범주형 샘플링을 거쳐 MolBuilder가 분자를 만들며, 유효·중복, 부분구조, 물성, 다양성, 과거 라운드 중복 필터를 차례로 통과한 분자만 누적된다.">
+  <defs>
+    <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <rect x="24" y="30" width="700" height="582" rx="8" fill="none"
+        stroke="currentColor" stroke-width="1" opacity="0.3" stroke-dasharray="6 4"/>
+  <text x="40" y="52" font-size="12.5" fill="currentColor" font-weight="600">
+    while len(all_gen_ligs) &lt; n_samples and k ≤ 100
+  </text>
+  <text x="40" y="69" font-size="10.5" fill="currentColor" opacity="0.7">
+    worker.py:2029 · max_sample_iter=100 (worker.py:316)
+  </text>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.4">
+    <rect x="48" y="86" width="300" height="42" rx="5"/>
+    <rect x="48" y="152" width="300" height="42" rx="5"/>
+    <rect x="48" y="218" width="300" height="56" rx="5"/>
+    <rect x="48" y="298" width="300" height="42" rx="5"/>
+  </g>
+  <g font-size="12" fill="currentColor">
+    <text x="62" y="104">데이터로더 · prior 추출</text>
+    <text x="62" y="120" font-size="10.5" opacity="0.7">get_dataloader · seed_everything(seed+k)</text>
+    <text x="62" y="170">ODE 적분 N 스텝</text>
+    <text x="62" y="186" font-size="10.5" opacity="0.7">Integrator.step · integrator.py:178</text>
+    <text x="62" y="238">범주형 샘플링</text>
+    <text x="62" y="254" font-size="10.5" opacity="0.7">원자·전하·결합 · _uniform_sample_step :396</text>
+    <text x="62" y="268" font-size="10.5" opacity="0.7">말단 노이즈 가드 :429</text>
+    <text x="62" y="316">MolBuilder argmax → RDKit</text>
+    <text x="62" y="332" font-size="10.5" opacity="0.7">mol_from_atoms · mol_builder.py:386</text>
+  </g>
+
+  <rect x="48" y="364" width="300" height="42" rx="5" fill="none"
+        stroke="var(--warn)" stroke-width="1.6"/>
+  <text x="62" y="382" font-size="12" fill="var(--warn)">빌드 실패 시만 원자가 보정</text>
+  <text x="62" y="398" font-size="10.5" fill="var(--warn)" opacity="0.9">repair_valence · mol_builder.py:427</text>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.4">
+    <rect x="404" y="86" width="296" height="38" rx="5"/>
+    <rect x="404" y="140" width="296" height="38" rx="5"/>
+    <rect x="404" y="194" width="296" height="38" rx="5"/>
+    <rect x="404" y="248" width="296" height="38" rx="5"/>
+    <rect x="404" y="302" width="296" height="38" rx="5"/>
+    <rect x="404" y="356" width="296" height="38" rx="5"/>
+    <rect x="404" y="410" width="296" height="38" rx="5"/>
+  </g>
+  <g font-size="11.5" fill="currentColor">
+    <text x="418" y="104">1 · 유효 &amp; 중복 제거</text>
+    <text x="418" y="118" font-size="10" opacity="0.7">filter_valid_unique · :2090</text>
+    <text x="418" y="158">2 · 부분구조 일치</text>
+    <text x="418" y="172" font-size="10" opacity="0.7">filter_cond_substructure · :2107</text>
+    <text x="418" y="212">3 · 물성 → ADME</text>
+    <text x="418" y="226" font-size="10" opacity="0.7">MolFilterPipeline · :2170</text>
+    <text x="418" y="266">누적 리스트에 추가</text>
+    <text x="418" y="280" font-size="10" opacity="0.7">all_gen_ligs.extend · :2187</text>
+    <text x="418" y="320">4 · 다양성 (누적 전체 재평가)</text>
+    <text x="418" y="334" font-size="10" opacity="0.7">filter_diverse_ligands_bulk · :2188</text>
+    <text x="418" y="374">5 · 과거 라운드 중복</text>
+    <text x="418" y="388" font-size="10" opacity="0.7">_filter_against_history · :2198</text>
+    <text x="418" y="428">6 · 건강 검사 (3배치 이후)</text>
+    <text x="418" y="442" font-size="10" opacity="0.7">통과율 &lt; 0.15 이면 중단 · :2211</text>
+  </g>
+
+  <g stroke="currentColor" stroke-width="1.4" fill="none" marker-end="url(#a3)">
+    <path d="M 198 128 L 198 152"/>
+    <path d="M 198 194 L 198 218"/>
+    <path d="M 198 274 L 198 298"/>
+    <path d="M 198 340 L 198 364"/>
+    <path d="M 348 107 L 404 107"/>
+    <path d="M 552 124 L 552 140"/>
+    <path d="M 552 178 L 552 194"/>
+    <path d="M 552 232 L 552 248"/>
+    <path d="M 552 286 L 552 302"/>
+    <path d="M 552 340 L 552 356"/>
+    <path d="M 552 394 L 552 410"/>
+  </g>
+  <path d="M 348 385 L 376 385 L 376 107" stroke="currentColor" stroke-width="1.4"
+        fill="none" marker-end="url(#a3)"/>
+
+  <path d="M 700 429 L 740 429 L 740 500 L 120 500 L 120 86" stroke="currentColor"
+        stroke-width="1.4" fill="none" marker-end="url(#a3)" stroke-dasharray="5 4"/>
+  <text x="430" y="492" font-size="11" fill="currentColor" opacity="0.85">
+    목표 미달이면 k+1 로 다시 — 시드가 바뀌므로 새 prior가 뽑힌다
+  </text>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.4">
+    <rect x="780" y="86" width="316" height="86" rx="5"/>
+    <rect x="780" y="196" width="316" height="86" rx="5"/>
+    <rect x="780" y="306" width="316" height="68" rx="5"/>
+  </g>
+  <g font-size="12" fill="currentColor">
+    <text x="796" y="108" font-weight="600">루프 종료 후 · 92%</text>
+    <text x="796" y="127" font-size="11">Hs 추가 · 포켓 안 RDKit 최적화</text>
+    <text x="796" y="144" font-size="11">strain 에너지 · PoseBusters</text>
+    <text x="796" y="161" font-size="10.5" opacity="0.7">worker.py:2316-2428</text>
+
+    <text x="796" y="218" font-weight="600">결과 dict · 96%</text>
+    <text x="796" y="237" font-size="11">SMILES · SDF(Hs 유무) · 원자/결합</text>
+    <text x="796" y="254" font-size="11">RDKit 물성 + pIC50/pKi/pKd/pEC50</text>
+    <text x="796" y="271" font-size="10.5" opacity="0.7">_build_result_dicts :1428</text>
+
+    <text x="796" y="328" font-weight="600">친화도의 출처</text>
+    <text x="796" y="347" font-size="11">체크포인트의 affinity head →</text>
+    <text x="796" y="364" font-size="10.5" opacity="0.7">generate.py:188 에서 mol.SetProp</text>
+  </g>
+  <path d="M 724 129 L 780 129" stroke="currentColor" stroke-width="1.4"
+        fill="none" marker-end="url(#a3)"/>
+  <text x="752" y="120" font-size="10" fill="currentColor" text-anchor="middle"
+        opacity="0.8">종료</text>
+
+  <text x="24" y="560" font-size="11.5" fill="currentColor" opacity="0.8">
+    필터는 분자를 버리기만 한다 — 그래서 루프가 존재한다. 100회까지 채우지 못하면 모자란 채로 끝내고 경고한다(:2242).
+  </text>
+  <text x="24" y="582" font-size="11.5" fill="currentColor" opacity="0.8">
+    4번 다양성 필터는 배치가 아니라 누적 리스트 전체에 매번 다시 걸린다 — 임계값이 낮으면 루프가 굶는다.
+  </text>
+  <text x="24" y="604" font-size="11.5" fill="var(--warn)" opacity="0.95">
+    원자가 보정은 argmax 빌드가 실패한 분자에만 작동한다. 성공한 분자는 그대로 통과한다.
+  </text>
+</svg>
+<figcaption>
+루프의 핵심은 <strong>필터가 분자를 버리기만 한다</strong>는 점이다. 한 번에 <code>n_samples</code>를 만들지 않고,
+살아남은 개수가 목표에 닿을 때까지 반복마다 시드를 <code>seed+k</code>로 바꿔 새 prior를 뽑는다
+(<code>gen/utils.py:954</code>). 필터 순서가 결과를 바꾼다: 다양성 필터는 누적 리스트 전체를 매번 다시 평가하므로
+(<code>worker.py:2188</code>) 임계값이 낮으면 inpainting 모드에서 거의 모든 분자가 서로 닮아 루프가 굶는다. 건강 검사는
+3배치 유예 뒤 통과율 15% 미만이면 루프를 끊는다.
+</figcaption>
+</figure>
+
+<h2>4. 생성 모드가 바꾸는 것</h2>
+
+<figure>
+<svg viewBox="0 0 1120 560" role="img"
+     aria-label="UI의 7개 생성 모드가 각각 어떤 마스크 추출 함수로 이어지고, 어떤 prior 옵션이 적용 가능한지 보여주는 대응도. 원자 선택은 부분구조 인페인팅에서는 substructure 질의로, 다른 네 모드에서는 자동 마스크를 덮어쓰는 방식으로 쓰인다.">
+  <defs>
+    <marker id="a4" viewBox="0 0 10 10" refX="9" refY="5"
+            markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="currentColor"/>
+    </marker>
+  </defs>
+
+  <g font-size="12.5" fill="currentColor" font-weight="600">
+    <text x="30" y="26">UI 모드 (라디오 7종)</text>
+    <text x="420" y="26">마스크 추출 · interpolate.py</text>
+    <text x="810" y="26">prior · 적용 가능 여부</text>
+  </g>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.3">
+    <rect x="30" y="42" width="214" height="34" rx="5"/>
+    <rect x="30" y="86" width="214" height="34" rx="5"/>
+    <rect x="30" y="130" width="214" height="34" rx="5"/>
+    <rect x="30" y="174" width="214" height="34" rx="5"/>
+    <rect x="30" y="218" width="214" height="34" rx="5"/>
+    <rect x="30" y="262" width="214" height="34" rx="5"/>
+    <rect x="30" y="306" width="214" height="34" rx="5"/>
+  </g>
+  <g font-size="11.5" fill="currentColor">
+    <text x="44" y="63">denovo</text>
+    <text x="44" y="107">scaffold_hopping</text>
+    <text x="44" y="151">scaffold_elaboration</text>
+    <text x="44" y="195">linker_inpainting</text>
+    <text x="44" y="239">core_growing</text>
+    <text x="44" y="283">fragment_growing</text>
+    <text x="44" y="327">substructure_inpainting</text>
+  </g>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.3">
+    <rect x="420" y="42" width="286" height="34" rx="5"/>
+    <rect x="420" y="86" width="286" height="34" rx="5"/>
+    <rect x="420" y="130" width="286" height="34" rx="5"/>
+    <rect x="420" y="174" width="286" height="34" rx="5"/>
+    <rect x="420" y="218" width="286" height="34" rx="5"/>
+    <rect x="420" y="262" width="286" height="34" rx="5"/>
+  </g>
+  <rect x="420" y="306" width="286" height="34" rx="5" fill="none"
+        stroke="currentColor" stroke-width="1.3"/>
+  <g font-size="11" fill="currentColor">
+    <text x="434" y="63">마스크 없음 · 전체 생성</text>
+    <text x="434" y="107">extract_scaffolds(invert) :933</text>
+    <text x="434" y="151">extract_scaffold_elaboration :671</text>
+    <text x="434" y="195">extract_linkers(invert) :890</text>
+    <text x="434" y="239">extract_cores + ring_system_index :793</text>
+    <text x="434" y="283">전체 True · grow_size 개 새 원자 :2702</text>
+  </g>
+  <text x="434" y="327" font-size="11" fill="currentColor">extract_substructure(선택 원자) :572</text>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.3">
+    <rect x="810" y="86" width="280" height="56" rx="5"/>
+    <rect x="810" y="162" width="280" height="56" rx="5"/>
+    <rect x="810" y="238" width="280" height="56" rx="5"/>
+  </g>
+  <g font-size="11.5" fill="currentColor">
+    <text x="824" y="107">비등방 prior</text>
+    <text x="824" y="124" font-size="10.5" opacity="0.7">hopping·elaboration·linker·core·fragment</text>
+    <text x="824" y="183">기준 리간드 CoM prior</text>
+    <text x="824" y="200" font-size="10.5" opacity="0.7">hopping·elaboration·linker·core 만</text>
+    <text x="824" y="259">prior 중심 파일 (.xyz)</text>
+    <text x="824" y="276" font-size="10.5" opacity="0.7">fragment_growing 만</text>
+  </g>
+
+  <g stroke="currentColor" stroke-width="1.2" fill="none" marker-end="url(#a4)" opacity="0.85">
+    <path d="M 244 59 L 420 59"/>
+    <path d="M 244 103 L 420 103"/>
+    <path d="M 244 147 L 420 147"/>
+    <path d="M 244 191 L 420 191"/>
+    <path d="M 244 235 L 420 235"/>
+    <path d="M 244 279 L 420 279"/>
+    <path d="M 706 103 L 810 110"/>
+    <path d="M 706 147 L 810 120"/>
+    <path d="M 706 191 L 810 128"/>
+    <path d="M 706 235 L 810 136"/>
+    <path d="M 706 279 L 810 266"/>
+    <path d="M 706 160 L 790 160 L 790 186 L 810 186"/>
+  </g>
+  <g stroke="currentColor" stroke-width="1.2" fill="none" marker-end="url(#a4)" opacity="0.85">
+    <path d="M 244 323 L 420 323"/>
+  </g>
+
+  <rect x="30" y="378" width="676" height="72" rx="6" fill="none"
+        stroke="currentColor" stroke-width="1.3"/>
+  <text x="46" y="400" font-size="12" fill="currentColor" font-weight="600">
+    원자 선택(Shift+클릭)은 두 갈래로 모델에 닿는다
+  </text>
+  <text x="46" y="419" font-size="11" fill="currentColor">
+    substructure_inpainting → mode_flags["substructure"] → extract_substructure (지역 모드 · 마스크 반전)
+  </text>
+  <text x="46" y="437" font-size="11" fill="currentColor">
+    그 외 4개 모드 → custom_replace_indices → 자동 마스크를 덮어씀, 모드의 prior는 유지 (2026-12 구현)
+  </text>
+
+  <g fill="none" stroke="currentColor" stroke-width="1.3">
+    <rect x="810" y="378" width="280" height="72" rx="5"/>
+  </g>
+  <text x="824" y="400" font-size="12" fill="currentColor" font-weight="600">denovo 전용</text>
+  <text x="824" y="419" font-size="11" fill="currentColor">Number of Heavy Atoms</text>
+  <text x="824" y="437" font-size="10.5" fill="currentColor" opacity="0.7">
+    포켓 전용 모드면 placeholder 리간드로
+  </text>
+
+  <text x="30" y="492" font-size="11.5" fill="currentColor" opacity="0.8">
+    전역 모드(hopping·elaboration·linker·core)는 RDKit이 마스크를 자동 추출한다 — 어디를 바꿀지 사용자가 고르지 않는다.
+  </text>
+  <text x="30" y="514" font-size="11.5" fill="currentColor" opacity="0.8">
+    지역 모드(substructure_inpainting)만 사용자가 고른 원자를 바꾸고 나머지를 고정한다 (마스크 반전 · interpolate.py:2960).
+  </text>
+  <text x="30" y="536" font-size="11.5" fill="currentColor" opacity="0.8">
+    모드를 바꾸면 filter_cond_substructure 가 자동으로 켜진다(denovo 제외, app.js:2124).
+  </text>
+</svg>
+<figcaption>
+모드는 결국 <strong>어느 원자를 고정하고 어느 원자를 다시 만들지</strong>를 정하는 마스크 선택이다. 전역 모드는 RDKit이
+마스크를 자동으로 뽑지만, 사용자가 원자를 고르면 그 마스크를 <code>custom_replace_indices</code>로 덮어쓴다 — 모드는 그대로이므로
+prior(비등방 공분산, 기준 CoM 시프트)는 유지된다. 지역 모드는 선택을 <code>substructure</code>로 받아 마스크를 반전시킨다.
+</figcaption>
+</figure>
+
+<h3>모드별로 살아나는 컨트롤</h3>
+<table>
+<thead><tr>
+  <th>컨트롤</th><th>denovo</th><th>substructure</th><th>hopping</th><th>elaboration</th>
+  <th>linker</th><th>core</th><th>fragment</th>
+</tr></thead>
+<tbody>
+<tr><td>Number of Heavy Atoms</td><td>●</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><td>원자 선택 패널</td><td>—</td><td>●</td><td>●</td><td>●</td><td>●</td><td>●</td><td>—</td></tr>
+<tr><td>Anisotropic prior</td><td>—</td><td>—</td><td>●</td><td>●</td><td>●</td><td>●</td><td>●</td></tr>
+<tr><td>Ref-ligand CoM prior</td><td>—</td><td>—</td><td>●</td><td>●</td><td>●</td><td>●</td><td>—</td></tr>
+<tr><td>Grow size · prior 중심 파일</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>●</td></tr>
+<tr><td>Ring system 선택</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>●</td><td>—</td></tr>
+<tr><td>마스크 자동 하이라이트</td><td>—</td><td>—</td><td>●</td><td>●</td><td>●</td><td>●</td><td>●</td></tr>
+</tbody>
+</table>
+<p style="font-size:13.5px;color:var(--muted)">
+● 표시되고 동작함 · — 숨김
+(<code>app.js:2034-2158</code>, <code>_ATOM_SELECT_MODES</code> <code>app.js:1804</code>)
+</p>
+
+<h2>5. 옵션별 실제 소비 지점</h2>
+
+<h3>생성 설정</h3>
+<table>
+<thead><tr><th>UI 컨트롤</th><th>페이로드 필드</th><th>소비 지점</th><th>효과</th></tr></thead>
+<tbody>
+<tr><td>Number of samples (100)</td><td><code>n_samples</code></td><td><code>worker.py:1886</code>, 루프 조건 <code>:2029</code></td><td>목표 개수. 채울 때까지 루프 반복</td></tr>
+<tr><td>Batch size (25)</td><td><code>batch_size</code></td><td><code>batch_cost</code> → <code>GeometricInterpolantDM</code></td><td>단순 배치가 아니라 비용 기반 버킷팅(기본 quadratic)</td></tr>
+<tr><td>Integration steps (100)</td><td><code>integration_steps</code></td><td><code>Integrator</code> <code>scriptutil.py:1736</code>, 시간격자 <code>fm_pocket.py:1651</code></td><td>ODE 스텝 수</td></tr>
+<tr><td>Pocket cutoff (6 Å)</td><td><code>pocket_cutoff</code></td><td><code>load_data_from_pdb</code> <code>gen/utils.py:785</code></td><td>포켓 절단 반경. LBDD는 6으로 고정 전송</td></tr>
+<tr><td>Add noise + Scale (0.1)</td><td><code>coord_noise_scale</code></td><td><code>Integrator.coord_step</code> <code>integrator.py:170</code></td><td>좌표 속도에 가우시안 노이즈 주입</td></tr>
+<tr><td>Sample mol sizes</td><td><code>sample_mol_sizes</code></td><td><code>interpolate.py:2225</code> / <code>:3023</code></td><td>생성 원자 수를 ±10% 변동</td></tr>
+<tr><td>Random seed (42)</td><td><code>seed</code></td><td><code>gen/utils.py:954</code> <code>seed_everything(seed+k)</code></td><td>반복 k마다 재시드. 같은 설정·같은 seed면 재현된다</td></tr>
+</tbody>
+</table>
+
+<h3>필터와 후처리 (적용 순서대로)</h3>
+<table>
+<thead><tr><th>UI 컨트롤</th><th>페이로드 필드</th><th>소비 지점</th><th>효과</th></tr></thead>
+<tbody>
+<tr><td>Filter valid &amp; unique (기본 켜짐)</td><td><code>filter_valid_unique</code></td><td><code>worker.py:2090</code></td><td>RDKit sanitize + SMILES 중복 제거</td></tr>
+<tr><td>Filter substructure</td><td><code>filter_cond_substructure</code></td><td><code>worker.py:2107</code> → <code>filter_substructure</code></td><td>고정부가 실제로 남았는지 확인</td></tr>
+<tr><td>Filter by properties</td><td><code>property_filter</code></td><td><code>PropertyFilter</code> <code>mol_filter.py:216</code></td><td>RDKit 물성 범위. 19종, 기본 범위는 기준 리간드 ±20%</td></tr>
+<tr><td>ADMET model filter</td><td><code>adme_filter</code></td><td><code>ADMEFilter</code> <code>mol_filter.py:311</code></td><td class="warn">모델을 올려도 <code>_StubModel</code>이 NotImplementedError</td></tr>
+<tr><td>Filter diversity + Threshold (0.8)</td><td><code>filter_diversity</code>, <code>diversity_threshold</code></td><td><code>worker.py:2188</code> → <code>filter_diverse_ligands_bulk</code></td><td>Morgan r=2/4096 Tanimoto. <strong>누적 전체</strong>에 매번 재적용</td></tr>
+<tr><td>(자동)</td><td><code>previous_smiles</code></td><td><code>_filter_against_history</code> <code>worker.py:1693</code></td><td>이전 라운드와 중복 제거</td></tr>
+<tr><td>Optimize ligands (full) / Hs only</td><td><code>optimize_gen_ligs</code>, <code>optimize_gen_ligs_hs</code></td><td><code>worker.py:2316</code> → <code>LigandPocketOptimization</code></td><td>포켓 안에서 RDKit 최적화. SBDD 전용</td></tr>
+<tr><td>Calculate / Filter PB validity</td><td><code>calculate_pb_valid</code>, <code>filter_pb_valid</code></td><td><code>worker.py:2407</code> → <code>evaluate_pb_validity</code></td><td>PoseBusters. SBDD 전용</td></tr>
+<tr><td>Calculate strain energies</td><td><code>calculate_strain_energies</code></td><td><code>worker.py:2395</code></td><td>RDKit strain 에너지</td></tr>
+<tr><td>Optimization (LBDD: none/rdkit/xtb)</td><td><code>optimize_method</code></td><td><code>worker.py:3094</code></td><td>LBDD 전용. xTB는 외부 바이너리 필요</td></tr>
+</tbody>
+</table>
+
+<h2 id="broken">6. UI에서 닿지 않는 것</h2>
+
+<div class="note">
+<p><strong>이 절은 그림을 그리며 코드에서 확인한 내용입니다.</strong> 추측이 아니라 각 주장마다 파일·행을 확인했습니다.</p>
+</div>
+
+<h3>고친 것: 끊어져 있던 연결 두 개 (2026-12)</h3>
+<p>
+그림을 그리는 과정에서 UI가 값을 보내는데 모델까지 닿지 않는 경로 두 개가 드러났고, 둘 다 고쳤다. 아래는 무엇이
+어떻게 끊겨 있었고 어디를 고쳤는지의 기록이다 — 같은 모양의 실수를 다시 알아보기 위해 남긴다.
+</p>
+<table>
+<thead><tr><th>증상</th><th>원인</th><th>수정</th></tr></thead>
+<tbody>
+<tr>
+  <td><strong>Random seed를 바꿔도 결과가 바뀌지 않았다</strong><br>
+      <span style="color:var(--muted)">무엇을 넣어도 42로 생성</span></td>
+  <td>끝단 셋은 모두 있었다: 프런트엔드가 보내고(<code>app.js:3346</code>), 워커가
+      <code>GenerationRequest.seed</code>로 선언하고, <code>seed_everything(seed+k)</code>로 소비한다
+      (<code>gen/utils.py:954</code>). <strong>중계 한 곳만 비어 있었다</strong> —
+      <code>_build_base_worker_payload</code>가 <code>seed</code>를 빼먹어 워커가 기본값 42로 떨어졌다.</td>
+  <td><code>server.py:1573</code>에 <code>"seed": req.get("seed", 42)</code> 한 줄.
+      이 빌더는 SBDD·LBDD 공용이라 한 줄로 양쪽을 덮는다.
+      <span class="warn">과거 결과를 재현하려면 seed를 42로 두어야 한다.</span></td>
+</tr>
+<tr>
+  <td><strong>substructure 외 모드에서 원자를 골라도 효과가 없었다</strong><br>
+      <span style="color:var(--muted)">패널은 열리고 선택은 전송되는데 무시됨</span></td>
+  <td>워커가 <code>interpolant.custom_replace_indices = fixed_atoms</code>로 넘기지만
+      (<code>worker.py:1947</code>, <code>:2695</code>), <strong>그 속성을 읽는 코드가 없었다</strong>.
+      작성자의 의도는 주석에 남아 있었다 — 모드를 바꾸면 prior가 달라지니 마스크만 덮어쓰겠다는 것.
+      구현만 빠져 있었다.</td>
+  <td><code>interpolate.py:2962</code>, <code>_determine_modes_and_extract_masks</code>의
+      모드별 마스크 계산 직후·<code>is_local</code> 반전 직전에 삽입. 아래 "왜 이 위치인가" 참조.</td>
+</tr>
+</tbody>
+</table>
+
+<h3>왜 마스크 한 곳만 고치면 되는가</h3>
+<p>
+마스크 추출 아래의 코드가 전부 <strong>마스크를 인자로 받아</strong> 동작하고, 스캐폴드를 다시 유도하는 곳이 없기
+때문이다 — <code>fixed_indices</code>, <code>N_variable</code>,
+<code>_compute_anisotropic_covariance(to_mol, mode, mask)</code>,
+<code>_get_ref_com_shift(to_mol, mode, mask, is_local)</code>. 그래서 추출 지점에서 마스크만 갈아끼우면 prior 크기,
+비등방 공분산, CoM 시프트가 따라온다. 모드 문자열은 건드리지 않으므로 그 모드의 prior는 그대로다.
+</p>
+<p>
+가장 위험한 부분은 인덱스 기준이 UI와 <code>rdkit_mols[i]</code> 사이에서 어긋나 <em>조용히 엉뚱한 원자를
+고정하는</em> 것이다. 같은 <code>fixed_atoms</code> 리스트가 substructure_inpainting에서 이미 동작하므로 기준은
+검증된 셈이고, 범위를 벗어난 인덱스는 경고와 함께 버린다. 전부 범위를 벗어나면 자동 마스크로 되돌아간다.
+<code>flowr/data/tests/test_custom_replace_mask.py</code>와
+<code>flowr_vis/tests/test_worker_payload.py</code>가 이 계약을 고정한다.
+</p>
+<p>
+구현은 <code>GeometricInterpolant</code>에 있고 <code>ComplexInterpolant</code>가 상속하므로
+<strong>SBDD와 LBDD가 같은 코드를 쓴다</strong>. 테스트가 이 공유를 확인한다.
+</p>
+
+<h3>남아 있는 것: 워커에 고정되어 UI로 노출되지 않는 값</h3>
+<ul>
+  <li><code>ode_sampling_strategy = "linear"</code> (<code>worker.py:364</code>) — CLI의 <code>log</code> 전략은 UI에서 선택 불가</li>
+  <li><code>categorical_strategy = "uniform-sample"</code> (<code>worker.py:366</code>) — 따라서 <code>corrector_iters</code>도 사용 불가</li>
+  <li><code>max_sample_iter = 100</code> (<code>worker.py:316</code>) — CLI 스크립트의 기본값 30보다 크다</li>
+  <li><code>interaction_conditional = False</code> (<code>worker.py:339</code>) — flowr에는 구현이 있으나
+      <strong>UI에 모드 자체가 없다</strong>(라디오 7종에 없음). 상호작용 기능은 생성 후 분석뿐</li>
+  <li><code>compute_interactions</code>, <code>compute_interaction_recovery</code> 모두 <code>False</code> 고정 (<code>worker.py:286-287</code>)</li>
+  <li><code>cat_noise_euler_guard</code>, <code>ligand_valence_repair</code> — 기본 켜짐 상태를 그대로 사용(끌 수 없음)</li>
+</ul>
+
+<h3>LBDD에서 빠지는 것</h3>
+<ul>
+  <li><strong>친화도 예측 없음</strong>: LBDD는 <code>_build_result_dicts</code>를 <code>extract_affinity</code> 없이 호출한다
+      (<code>worker.py:3181</code>, 기본값 <code>False</code>)</li>
+  <li>PoseBusters·포켓 최적화 없음. 대신 <code>optimize_method</code>(RDKit/xTB)</li>
+  <li>생성 후 분자를 기준 리간드 질량중심으로 다시 옮긴다 (<code>worker.py:2880</code>)</li>
+</ul>
+
+<h2>7. 생성 후 분석은 어디서 도는가</h2>
+<p>
+생성만 워커(GPU)로 간다. <strong>분석은 전부 프런트엔드 서버의 CPU 스레드풀</strong>에서 돈다
+(<code>_run_cpu</code>, <code>server.py:363</code>). 워커로 프록시되는 것은 생성, <code>/load-model</code>,
+<code>/model-status</code>, 그리고 능동 학습뿐이다.
+</p>
+<table>
+<thead><tr><th>기능</th><th>엔드포인트</th><th>의존성이 없을 때</th></tr></thead>
+<tbody>
+<tr><td>화학 공간 (PCA/t-SNE/UMAP)</td><td><code>/chemical-space</code></td><td>501 — scikit-learn / umap-learn 필요</td></tr>
+<tr><td>물성 공간</td><td><code>/property-space</code></td><td>501 — RDKit</td></tr>
+<tr><td>친화도 분포</td><td><code>/affinity-distribution</code></td><td>400 — 체크포인트에 affinity head가 없으면</td></tr>
+<tr><td>상호작용 목록 (ProLIF 아님, numpy 거리 계산)</td><td><code>/compute-interactions</code></td><td>501 — RDKit (SciPy는 조용한 numpy 대체)</td></tr>
+<tr><td>2D 상호작용 다이어그램</td><td><code>/interaction-diagram</code></td><td class="warn">501 — OpenEye 라이선스 필요. UI가 안내 문구 표시</td></tr>
+<tr><td>친화도 기준 재정렬</td><td><code>/rank-select</code>, <code>/reset-rank</code></td><td>—</td></tr>
+<tr><td>LoRA 능동 학습</td><td><code>/active-learning</code> → 워커</td><td>SBDD 전용 (LBDD는 400)</td></tr>
+<tr><td>Conformer 생성</td><td><code>/generate-conformers</code></td><td>OpenEye Omega → 없으면 RDKit ETKDG로 대체</td></tr>
+</tbody>
+</table>
+
+<footer>
+<p>
+작성 기준 커밋 <code>cf113f3</code> · 대상 파일: <code>flowr_vis/frontend/app.js</code>,
+<code>flowr_vis/frontend/index.html</code>, <code>flowr_vis/server.py</code>,
+<code>flowr_vis/worker.py</code>, <code>flowr/scriptutil.py</code>, <code>flowr/gen/*</code>,
+<code>flowr/models/*</code>, <code>flowr/data/interpolate.py</code>.
+</p>
+<p>
+행 번호는 그 커밋 기준이며, 6절의 두 수정만큼 밀려 있다. 6절의 "남아 있는 것"은 코드를 바꾸면 사라지므로,
+그때 이 문서도 함께 고쳐야 한다.
+</p>
+</footer>
+
+</body>
+</html>

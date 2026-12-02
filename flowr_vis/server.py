@@ -1570,6 +1570,12 @@ def _build_base_worker_payload(
         "batch_size": req["batch_size"],
         "integration_steps": req["integration_steps"],
         "coord_noise_scale": req.get("coord_noise_scale", 0.0),
+        # The worker declares `seed` on GenerationRequest and uses it to re-seed the
+        # dataloader each sampling iteration, but this payload used to omit it, so the
+        # worker always fell back to its default of 42 and the UI's seed box did
+        # nothing. Keep the same default here so an older client that sends no seed
+        # behaves as before.
+        "seed": req.get("seed", 42),
         "grow_size": req.get("grow_size"),
         "prior_center_url": prior_center_url,
         "prior_center_filename": prior_center_filename,
