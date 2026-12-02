@@ -2959,6 +2959,40 @@ class GeometricInterpolant(Interpolant):
             else:
                 raise ValueError(f"Unknown mode: {mode}")
 
+            # A user-supplied atom selection replaces the auto-detected mask for the
+            # global modes. ``custom_replace_indices`` is set by the generation
+            # entrypoints (flowr_vis/worker.py) when atoms are picked in a mode other
+            # than substructure_inpainting: the point is to keep that mode's prior
+            # (anisotropic covariance, ref-ligand CoM shift) and override only *which*
+            # atoms are regenerated. Everything downstream of here reads this mask --
+            # fixed_indices, N_variable, _compute_anisotropic_covariance and
+            # _get_ref_com_shift all take it as an argument and none of them re-derives
+            # the scaffold -- so swapping it here is enough.
+            #
+            # Indices are into the same atom ordering that substructure_inpainting
+            # passes to extract_substructure. Local modes are left alone: there the
+            # selection already arrives as ``substructure``. The training path never
+            # sets the attribute, so the getattr default keeps this a no-op there.
+            custom_replace = getattr(self, "custom_replace_indices", None)
+            if custom_replace and not is_local and not isinstance(mask, list):
+                seq_length = to_mols[i].seq_length
+                replace_idx = torch.as_tensor(custom_replace, dtype=torch.long)
+                in_range = (replace_idx >= 0) & (replace_idx < seq_length)
+                if not bool(in_range.all()):
+                    # Out-of-range indices mean the selection was made against a
+                    # different molecule or a different hydrogen treatment. Dropping
+                    # them silently would fix the wrong atoms, so say so and keep only
+                    # the ones that can be trusted.
+                    print(
+                        f"Warning: {int((~in_range).sum())} of {replace_idx.numel()} "
+                        f"custom replace indices are outside molecule {i} "
+                        f"(0..{seq_length - 1}) and were ignored."
+                    )
+                    replace_idx = replace_idx[in_range]
+                if replace_idx.numel() > 0:
+                    mask = torch.ones(seq_length, dtype=torch.bool)
+                    mask[replace_idx] = False
+
             # For local modes, INVERT mask (generate selected part, keep rest)
             if is_local:
                 if not isinstance(mask, list):
