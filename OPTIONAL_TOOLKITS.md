@@ -116,9 +116,27 @@ Both paths needed source fixes to run at all against a current openff stack; see
 
 Not installed: it needs a commercial licence and OpenEye's own package index. Install the
 `OpenEye-toolkits` wheel from that index and point `OE_LICENSE` at the licence file if you
-get one. Until then `flowr/util/sampling/openeye.py` and `flowr_vis/oe_conformer.py` are
-un-importable by design — neither has a caller in this repo, and FLOWR.ui's conformer
-generation already falls back to RDKit ETKDG.
+get one.
+
+What that costs you here:
+
+- **`/interaction-diagram/{job_id}`** (FLOWR.ui's 2D interaction diagram, `server.py`) is the
+  only *feature* that needs OpenEye. It answers 501 and the UI shows "OpenEye not available
+  for interaction diagrams." The ProLIF-based `/compute-interactions` endpoint is
+  unaffected.
+- **Conformer generation** (`server.py`) tries Omega first but falls back to RDKit ETKDG, so
+  it works as-is.
+- `flowr/util/sampling/openeye.py`, `flowr_vis/oe_conformer.py` and
+  `flowr_vis/tools/interact_openeye.py` are un-importable without a licence, and nothing in
+  the repo imports them: `server.py` re-implements the Omega and oedepict logic it needs
+  inline, and the ROCS helpers have no caller at all.
+
+`flowr/util/sampling/shape_align.py` reimplements the two ROCS overlay entry points
+(`ROCS_shape_overlap`, `ROCS_color_overlap`) on RDKit's Gaussian shape alignment
+(`rdkit.Chem.rdShapeAlign`), with the same arguments and the same dict keys, so the overlay
+is usable without a licence. The scores are RDKit's, not ROCS's — see that module's
+docstring for what is and is not comparable, and `flowr/util/tests/test_shape_align.py` for
+the pinned contract.
 
 ## Gotchas that bite later
 
