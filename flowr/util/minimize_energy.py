@@ -836,7 +836,29 @@ def generate_system(
         forcefield = ForceField(*force_fields)
         from openmmforcefields.generators import SMIRNOFFTemplateGenerator
 
-        smirnoff = SMIRNOFFTemplateGenerator(molecules=ligands)
+        # openmmforcefields dropped the implicit default small-molecule force field:
+        # constructing the generator without `forcefield=` now raises "A SMIRNOFF force
+        # field name, path, file object, or XML string must be provided." Older versions
+        # chose one themselves, so keep the bare call as the first attempt and fall back
+        # to the newest installed openff line rather than hardcoding a version.
+        try:
+            smirnoff = SMIRNOFFTemplateGenerator(molecules=ligands)
+        except ValueError:
+            installed = sorted(
+                (
+                    ff
+                    for ff in SMIRNOFFTemplateGenerator.INSTALLED_FORCEFIELDS
+                    if ff.startswith("openff-")
+                ),
+                key=lambda ff: [
+                    int(p) for p in ff.split("-")[1].split(".") if p.isdigit()
+                ],
+            )
+            if not installed:
+                raise
+            smirnoff = SMIRNOFFTemplateGenerator(
+                molecules=ligands, forcefield=installed[-1]
+            )
         forcefield.registerTemplateGenerator(smirnoff.generator)
 
         # set up system
@@ -1201,7 +1223,7 @@ def optimize_ligand_in_pocket(
             if complex_output_file is not None:
                 with open(complex_output_file, "w") as f:
                     PDBFile.writeFile(
-                        modeller.topology, results_dict["pos"], f, keepIds=True
+                        modeller.topology, results_dict["pos_final"], f, keepIds=True
                     )
 
         # record protein mmCIF file
@@ -1218,9 +1240,9 @@ def optimize_ligand_in_pocket(
             )
             # record complex mmCIF file
             if complex_output_file is not None:
-                with open(complex_output_file, "w"):
+                with open(complex_output_file, "w") as f:
                     PDBxFile.writeFile(
-                        modeller.topology, results_dict["pos"], f, keepIds=True
+                        modeller.topology, results_dict["pos_final"], f, keepIds=True
                     )
 
         # record ligand file(s)

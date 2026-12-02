@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 resolution-markers = [
     "sys_platform == 'win32' and extra != 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu'",
@@ -307,7 +307,7 @@ wheels = [
 
 [[package]]
 name = "biotite"
-version = "1.7.1"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "biotraj" },
@@ -317,12 +317,13 @@ dependencies = [
     { name = "packaging" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fc/93/ed0751d0f16d54ec82735605c776b37c77af7949a3dd230a1226f2b3b4df/biotite-1.7.1.tar.gz", hash = "sha256:2ae4a5d2c2d5ba08ca5d89a647984c99f45994eb908b614e896ce9e4db3ca800", size = 39858536, upload-time = "2026-06-22T12:42:34.507Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/59/7b/99153f7bceef01034b5f19a6b123219533132d446ffcf141dfef3e386d33/biotite-1.6.0.tar.gz", hash = "sha256:4c172f6e57521220fa0fc4899142211f6f21ba83d8f6f135d4edc68981f70e7e", size = 38514388, upload-time = "2026-01-23T12:47:38.331Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f0/63/b3f4c33be78c8718c8554417c8383ec89103e5b60904f75262546d3edbfc/biotite-1.7.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:1465b43485d29f5f1f80cfb43ee64e68aa0128a248b31cbc04fadfcc20f8288d", size = 45615801, upload-time = "2026-06-22T12:41:55.315Z" },
-    { url = "https://files.pythonhosted.org/packages/99/b1/d28dbdfef015fc01807e7f34dff35d4a50585a974a761a7bee0ae2ebeea9/biotite-1.7.1-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:6d7dbc50b1ea807131775d38078383a9513384fad0119f519a399cf701c34cf0", size = 57347698, upload-time = "2026-06-22T12:41:58.89Z" },
-    { url = "https://files.pythonhosted.org/packages/1d/04/cb4e8ba80ba81790d02dcc69d7529961140fc114abde927c99e9ba9c9457/biotite-1.7.1-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:f563bebc5f2cc754b0e3773b75d5c216cfb5e89146f0c68dfec3d1d1d50051fb", size = 58008471, upload-time = "2026-06-22T12:42:02.262Z" },
-    { url = "https://files.pythonhosted.org/packages/b6/b5/f69879c3a641063e450901b2d68c2d2cb948fa5edf041b6e6638d942d20b/biotite-1.7.1-cp312-cp312-win_amd64.whl", hash = "sha256:4a6a2bdeb92adf21e2a94fe0de898aa2dc01ed8c8b8241b4b2fd646c0dabc155", size = 45262140, upload-time = "2026-06-22T12:42:05.426Z" },
+    { url = "https://files.pythonhosted.org/packages/1f/4a/8ba87252ad37fd9dc3b3d2d3439b53b6a1d36f82fdd4df7927af22fe6e75/biotite-1.6.0-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:da0c14955e13026a84a5c29a24433116f41e469201cc9df3905e2129ac419e1c", size = 41653637, upload-time = "2026-01-23T12:46:51.794Z" },
+    { url = "https://files.pythonhosted.org/packages/39/e5/92c6245023f2b8562aaeaf17c6b0763221838f661b64b4fb86e5126dec1f/biotite-1.6.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:cfca16e425d3fc11b0960856556e69d777234b113eb4e6d1991b81ff52c0351c", size = 41536100, upload-time = "2026-01-23T12:46:54.863Z" },
+    { url = "https://files.pythonhosted.org/packages/65/2e/2b527586d6dac0ca0cea78fc9c12d29972789b69f3c0554a1c21f567f3c6/biotite-1.6.0-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cdc0ba7c7ba1473419cf5836398ab65f2b048d6e6f9e480ea6c361c08f511d30", size = 56620776, upload-time = "2026-01-23T12:46:58.34Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/39/2d6a10a341b4457f4500823e0193b92bced378356521cc53ed2832f1e04b/biotite-1.6.0-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:272da247b63588a1a075f1dfb2d05a3b5ae88e9cfcd0ca9625d9bd3946914c72", size = 57196435, upload-time = "2026-01-23T12:47:01.585Z" },
+    { url = "https://files.pythonhosted.org/packages/89/29/5fdfc843e75534e94c9529817aae30d5343b462bdb8600e390ae952a46bc/biotite-1.6.0-cp312-cp312-win_amd64.whl", hash = "sha256:6a010abb462a6f2af1f2fa5e5b66a3c27bc31d0965757051cad8c83d5c2531b4", size = 41201746, upload-time = "2026-01-23T12:47:05.085Z" },
 ]
 
 [[package]]
@@ -390,7 +391,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -521,7 +522,7 @@ name = "cryptography"
 version = "50.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bb/ad/5d6702db60b1e40b41ef513b6967ff5848f307d50f8449baf1634f5908f1/cryptography-50.0.1.tar.gz", hash = "sha256:5dd9bda1c12b4162f6ff568eeb5e0ff956c28d14406e875cfe8a63a2d414ff20", size = 880381, upload-time = "2026-08-25T19:45:45.499Z" }
 wheels = [
@@ -714,7 +715,7 @@ name = "docker"
 version = "7.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pywin32", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
     { name = "requests" },
     { name = "urllib3" },
 ]
@@ -790,7 +791,7 @@ dependencies = [
     { name = "rdkit" },
     { name = "scipy" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
 ]
@@ -876,7 +877,7 @@ dependencies = [
     { name = "seaborn" },
     { name = "tensordict" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "torch-geometric" },
@@ -926,8 +927,8 @@ vis = [
 requires-dist = [
     { name = "biopandas", specifier = ">=0.5" },
     { name = "biopython", specifier = ">=1.83" },
-    { name = "biotite", specifier = ">=1.5,<2" },
-    { name = "biotite", marker = "extra == 'vis'", specifier = ">=1.5,<2" },
+    { name = "biotite", specifier = ">=1.5,<1.7" },
+    { name = "biotite", marker = "extra == 'vis'", specifier = ">=1.5,<1.7" },
     { name = "datamol", specifier = ">=0.12" },
     { name = "dill", specifier = ">=0.3.8" },
     { name = "fastapi", marker = "extra == 'vis'", specifier = ">=0.104.0" },
@@ -1308,9 +1309,7 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2e/7e/9ecd0285e3153532ae07aeb88063c43c72b4221cf0d4d123b02f3682e3ff/greenlet-3.5.5-cp312-cp312-macosx_11_0_universal2.whl", hash = "sha256:49520f0c95a48b42cf55414b8e8479beb274ea70431afc33e3f79903c71f4380", size = 295809, upload-time = "2026-08-10T13:25:34.023Z" },
     { url = "https://files.pythonhosted.org/packages/35/73/60e4bbcc89252037b18087f2ec16405d5b2d5be42dde191bbf3667e96102/greenlet-3.5.5-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:55272212cbc5f43d1d723725ab931f1939969b7e9523882ca58b55061769d053", size = 611910, upload-time = "2026-08-10T14:14:35.18Z" },
     { url = "https://files.pythonhosted.org/packages/a4/17/cd5134be659cd4a443e7a61ae670dabec165a814c51162916d637b6dd38e/greenlet-3.5.5-cp312-cp312-manylinux_2_24_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:655bca754a2ef4efcb0eb48a94d3f4593536d0f3d48f8ed44343c01d16a92f95", size = 624198, upload-time = "2026-08-10T14:27:25.229Z" },
-    { url = "https://files.pythonhosted.org/packages/9b/30/87c212b5c684d0e72974f1063b7a9687631e8985902c06e1016542c874e7/greenlet-3.5.5-cp312-cp312-manylinux_2_24_s390x.manylinux_2_28_s390x.whl", hash = "sha256:6ca5d6ae0739e5764f2cfcfaa562ac5a990cbdaedca93251c5e3cf07c362371f", size = 629504, upload-time = "2026-08-10T14:30:07.967Z" },
     { url = "https://files.pythonhosted.org/packages/78/ac/5c5b959999b6f09c3026b5dfe171575bc3121c5236ce74f495096f25b203/greenlet-3.5.5-cp312-cp312-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:147b25a42e5ca5be3d42356e8f608b37af715a1c196e9bf9d1627f3341adfe1d", size = 621439, upload-time = "2026-08-10T13:40:49.391Z" },
-    { url = "https://files.pythonhosted.org/packages/63/2c/eb487fafc9f50ffff2b1e0b697f70fb34bf150821c08ab225aacf5583a7e/greenlet-3.5.5-cp312-cp312-manylinux_2_39_riscv64.whl", hash = "sha256:1b5ed9162c0c098e0bbc2cf88a94f433c1b8926f831745252e099e5d83e17759", size = 432462, upload-time = "2026-08-10T14:30:02.309Z" },
     { url = "https://files.pythonhosted.org/packages/c8/8b/6acf112ed8aee499f25b4d6949820fb02ac950ff9c1f3d793bd5be0599f2/greenlet-3.5.5-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:27493374cff1d1b7919dc8126547f2aea582737e3046147b434b1e12de56389b", size = 1581342, upload-time = "2026-08-10T14:15:05.653Z" },
     { url = "https://files.pythonhosted.org/packages/b8/d7/734e5f198888876b42d7616ff6644c075baf6b8a2412deadd6b0e1b8b20c/greenlet-3.5.5-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:12e2ee66c2aba86133f10fd99d6a8856c6d351ffb7be0e4d52ef2cc5fbb705b2", size = 1645744, upload-time = "2026-08-10T13:40:30.353Z" },
     { url = "https://files.pythonhosted.org/packages/de/30/1f42b88dc587b5899ee50616ad56ee40cafaf225df4fb829f10183c62a5c/greenlet-3.5.5-cp312-cp312-win_amd64.whl", hash = "sha256:49ddacd36af37735fab103846f4ee4d18a492dde72730d1699c0c8ebe30d9f18", size = 324171, upload-time = "2026-08-10T13:28:44.472Z" },
@@ -1533,7 +1532,7 @@ name = "ipykernel"
 version = "7.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "appnope", marker = "sys_platform == 'darwin' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "appnope", marker = "sys_platform == 'darwin'" },
     { name = "comm" },
     { name = "debugpy" },
     { name = "ipython" },
@@ -1557,13 +1556,13 @@ name = "ipython"
 version = "9.17.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "ipython-pygments-lexers" },
     { name = "jedi" },
     { name = "matplotlib-inline" },
-    { name = "pexpect", marker = "(sys_platform != 'emscripten' and sys_platform != 'win32') or (sys_platform == 'emscripten' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'win32' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "pexpect", marker = "sys_platform != 'emscripten' and sys_platform != 'win32'" },
     { name = "prompt-toolkit" },
-    { name = "psutil", marker = "(sys_platform != 'cygwin' and sys_platform != 'emscripten') or (sys_platform == 'cygwin' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'emscripten' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "psutil", marker = "sys_platform != 'cygwin' and sys_platform != 'emscripten'" },
     { name = "pygments" },
     { name = "stack-data" },
     { name = "traitlets" },
@@ -1806,7 +1805,7 @@ dependencies = [
     { name = "nbformat" },
     { name = "packaging" },
     { name = "prometheus-client" },
-    { name = "pywinpty", marker = "(os_name == 'nt' and sys_platform != 'darwin') or (os_name == 'nt' and extra != 'extra-10-flowr-root-cpu') or (os_name != 'nt' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "pywinpty", marker = "os_name == 'nt'" },
     { name = "pyzmq" },
     { name = "send2trash" },
     { name = "terminado" },
@@ -1824,7 +1823,7 @@ name = "jupyter-server-terminals"
 version = "0.5.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pywinpty", marker = "(os_name == 'nt' and sys_platform != 'darwin') or (os_name == 'nt' and extra != 'extra-10-flowr-root-cpu') or (os_name != 'nt' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "pywinpty", marker = "os_name == 'nt'" },
     { name = "terminado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f4/a7/bcd0a9b0cbba88986fe944aaaf91bfda603e5a50bda8ed15123f381a3b2f/jupyter_server_terminals-0.5.4.tar.gz", hash = "sha256:bbda128ed41d0be9020349f9f1f2a4ab9952a73ed5f5ac9f1419794761fb87f5", size = 31770, upload-time = "2026-01-14T16:53:20.213Z" }
@@ -1938,7 +1937,7 @@ dependencies = [
     { name = "pytorch-lightning" },
     { name = "pyyaml" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "torchmetrics" },
@@ -1994,8 +1993,8 @@ name = "loguru"
 version = "0.7.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "win32-setctime", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
+    { name = "win32-setctime", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3a/05/a1dae3dffd1116099471c643b8924f5aa6524411dc6c63fdae648c4f1aca/loguru-0.7.3.tar.gz", hash = "sha256:19480589e77d47b8d85b2c827ad95d49bf31b0dcde16593892eb51dd18706eb6", size = 63559, upload-time = "2024-12-06T11:20:56.608Z" }
 wheels = [
@@ -2156,7 +2155,7 @@ dependencies = [
     { name = "flask" },
     { name = "flask-cors" },
     { name = "graphene" },
-    { name = "gunicorn", marker = "sys_platform != 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "gunicorn", marker = "sys_platform != 'win32'" },
     { name = "huey" },
     { name = "matplotlib" },
     { name = "mlflow-skinny" },
@@ -2168,7 +2167,7 @@ dependencies = [
     { name = "scipy" },
     { name = "skops" },
     { name = "sqlalchemy" },
-    { name = "waitress", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "waitress", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/ed/761487a9f9f9656fcc1d660ec07c901de1f4b1cd7fea452a061b2942f6f3/mlflow-3.16.0.tar.gz", hash = "sha256:e39d3e4dd13aab864f821a3c3d871eb5e2db3d4557e60db8592f23cbafa1e830", size = 10757248, upload-time = "2026-09-04T05:10:10.661Z" }
 wheels = [
@@ -2826,7 +2825,7 @@ source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "python-dateutil" },
-    { name = "tzdata", marker = "sys_platform == 'emscripten' or sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "tzdata", marker = "sys_platform == 'emscripten' or sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/be/4f/5f3422a2afec5ffc46308b79e53291365a93748b498ac2e58bead0197916/pandas-3.0.5.tar.gz", hash = "sha256:dca3734d6ab7c906e6730f0788b0a1dbb9f2467731f9711f77995c8e9d62d712", size = 4658219, upload-time = "2026-07-22T22:19:28.819Z" }
 wheels = [
@@ -2901,7 +2900,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "(sys_platform != 'emscripten' and sys_platform != 'win32') or (sys_platform == 'emscripten' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'win32' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "ptyprocess" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
@@ -3309,7 +3308,7 @@ name = "pytest"
 version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "iniconfig" },
     { name = "packaging" },
     { name = "pluggy" },
@@ -3369,7 +3368,7 @@ dependencies = [
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "torchmetrics" },
@@ -3433,7 +3432,7 @@ name = "pyzmq"
 version = "27.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "implementation_name == 'pypy' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "cffi", marker = "implementation_name == 'pypy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e7/8d/5b3d5631c2f4b4b8862f64cd0c9eb777b5710eeb5125b4be8dd0a200a4c0/pyzmq-27.2.0.tar.gz", hash = "sha256:54d4259d1bfae24ecdb5ca79f7acc2eac6c286a02d6a0ae617797cb45f0726d3", size = 292316, upload-time = "2026-08-20T19:08:21.19Z" }
 wheels = [
@@ -3720,7 +3719,7 @@ name = "sqlalchemy"
 version = "2.0.52"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "greenlet", marker = "platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "greenlet", marker = "platform_machine == 'AMD64' or platform_machine == 'WIN32' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'ppc64le' or platform_machine == 'win32' or platform_machine == 'x86_64'" },
     { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3b/21/77b4c147963073040dc3c3a5cb7a8c3001a1893c0209432cb77f9df836aa/sqlalchemy-2.0.52.tar.gz", hash = "sha256:5e2d46356ac2ccb7d268ab6c2319ac6a2b42f1b8d5fd8bd3d46855cd82abee97", size = 9945637, upload-time = "2026-08-11T19:07:09.829Z" }
@@ -3817,7 +3816,7 @@ dependencies = [
     { name = "packaging" },
     { name = "pyvers" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
 ]
@@ -3833,8 +3832,8 @@ name = "terminado"
 version = "0.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "os_name != 'nt' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "pywinpty", marker = "(os_name == 'nt' and sys_platform != 'darwin') or (os_name == 'nt' and extra != 'extra-10-flowr-root-cpu') or (os_name != 'nt' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "ptyprocess", marker = "os_name != 'nt'" },
+    { name = "pywinpty", marker = "os_name == 'nt'" },
     { name = "tornado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8a/11/965c6fd8e5cc254f1fe142d547387da17a8ebfd75a3455f637c663fb38a0/terminado-0.18.1.tar.gz", hash = "sha256:de09f2c4b85de4765f7714688fff57d3e75bad1f909b589fde880460c753fd2e", size = 32701, upload-time = "2024-03-12T14:34:39.026Z" }
@@ -3895,18 +3894,18 @@ resolution-markers = [
 dependencies = [
     { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "filelock", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
-    { name = "fsspec", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
-    { name = "jinja2", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
-    { name = "networkx", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "filelock", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "fsspec", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "jinja2", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "networkx", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "nvidia-cudnn-cu13", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "nvidia-cusparselt-cu13", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "setuptools", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
-    { name = "sympy", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "setuptools", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "sympy", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "triton", marker = "(sys_platform == 'linux' and extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "typing-extensions", marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "typing-extensions", marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6f/8b/69e3008d78e5cee2b30183340cc425081b78afc5eff3d080daab0adda9aa/torch-2.11.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:4b5866312ee6e52ea625cd211dcb97d6a2cdc1131a5f15cc0d87eec948f6dd34", size = 80606338, upload-time = "2026-03-23T18:11:34.781Z" },
@@ -3950,19 +3949,19 @@ resolution-markers = [
     "sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
-    { name = "cuda-bindings", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "cuda-bindings", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
+    { name = "cuda-toolkit", extra = ["cublas", "cudart", "cufft", "cufile", "cupti", "curand", "cusolver", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
     { name = "filelock", marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "fsspec", marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "jinja2", marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "networkx", marker = "extra == 'extra-10-flowr-root-gpu'" },
-    { name = "nvidia-cudnn-cu13", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "nvidia-cusparselt-cu13", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "nvidia-cudnn-cu13", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
+    { name = "nvidia-cusparselt-cu13", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
+    { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
+    { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
     { name = "setuptools", marker = "extra == 'extra-10-flowr-root-gpu'" },
     { name = "sympy", marker = "extra == 'extra-10-flowr-root-gpu'" },
-    { name = "triton", marker = "(sys_platform == 'linux' and extra == 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "triton", marker = "(sys_platform == 'linux' or extra == 'extra-10-flowr-root-cpu') and extra == 'extra-10-flowr-root-gpu'" },
     { name = "typing-extensions", marker = "extra == 'extra-10-flowr-root-gpu'" },
 ]
 wheels = [
@@ -4000,7 +3999,7 @@ dependencies = [
     { name = "numpy" },
     { name = "packaging" },
     { name = "torch", version = "2.11.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
-    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu')" },
+    { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(extra != 'extra-10-flowr-root-cpu' and extra != 'extra-10-flowr-root-gpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'extra-10-flowr-root-cpu') or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
     { name = "torch", version = "2.11.0+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "extra == 'extra-10-flowr-root-gpu'" },
 ]
@@ -4031,7 +4030,7 @@ name = "tqdm"
 version = "4.70.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/21/3b/6c24bec5be5e743ffd99576daa5cc077722fc7d5bbc00bd133fa0c698dc6/tqdm-4.70.0.tar.gz", hash = "sha256:55b0b0dbd97462d06ebee91e4dac24ed4d4702be82b24f07e6c1d27e08cea220", size = 795438, upload-time = "2026-07-27T11:33:15.271Z" }
 wheels = [
@@ -4161,7 +4160,7 @@ standard = [
     { name = "httptools" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "uvloop", marker = "(platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32') or (platform_python_implementation == 'PyPy' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'cygwin' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu') or (sys_platform == 'win32' and extra == 'extra-10-flowr-root-cpu' and extra == 'extra-10-flowr-root-gpu')" },
+    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' and sys_platform != 'cygwin' and sys_platform != 'win32'" },
     { name = "watchfiles" },
     { name = "websockets" },
 ]
