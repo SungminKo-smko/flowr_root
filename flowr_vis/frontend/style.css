@@ -741,6 +741,15 @@ body {
     min-height: 64px;
 }
 
+/* Modes with nothing to configure (substructure inpainting: its mask is the
+   Atom selection section) leave the slot with only hidden children. Drop the
+   whole block - label, rule and 64px floor - instead of showing an empty
+   "Mode parameters" box. Pure shrink: the pane cannot start to scroll, and the
+   mode section's height already differs per mode. */
+.mode-slot:not(:has(.mode-slot-body > :not(.hidden))) {
+    display: none;
+}
+
 .mode-slot-label {
     display: block;
     line-height: var(--leading-tight);
@@ -758,6 +767,15 @@ body {
     flex-wrap: wrap;
     align-items: flex-end;
     gap: var(--space-1-5) var(--space-5);
+}
+
+/* Fragment growing: its three labelled rows take a full row of the slot and
+   sit first, so the Anisotropic checkbox wraps beneath them flush with the
+   same left edge (it used to float bottom-left beside the block, off the
+   label column). */
+.mode-slot-body>#fragment-growing-opts {
+    order: -1;
+    flex: 1 0 100%;
 }
 
 /* Inside the slot the sub-options are peers in a row, not an indented
@@ -946,6 +964,13 @@ body {
 #setup-pane .checkbox-label {
     font-size: var(--text-sm);
     gap: var(--space-1-5);
+    min-width: 0;
+}
+
+/* LBDD "Optimization" is a .setting-label (15px default) in a grid of
+   switch rows set at --text-sm; match its siblings. */
+#lbdd-opt-group .setting-label {
+    font-size: var(--text-sm);
     min-width: 0;
 }
 
@@ -2491,13 +2516,20 @@ body {
 
 /* The viewer's pane header. One 44px row of view toggles; it wraps instead
    of clipping on narrow viewers, and it carries the active sub-tab's own
-   controls (the .view-ctl groups) in place of the 3D groups. */
+   controls (the .view-ctl groups) in place of the 3D groups.
+   It must be exactly one row in every mode: with Prior Cloud shown the row
+   of toggles is ~14px wider than the 912px pane, and wrapping dropped
+   "Explore" to a second row and pushed the canvas down 19px (y 136 -> 155)
+   in the modes that show it. So it never wraps; if a narrower pane ever
+   overflows, the row scrolls sideways (scrollbar hidden: a visible one
+   would add height) instead of growing. */
 .viewer-toolbar {
     display: flex;
     flex: 0 0 auto;
     min-height: 44px;
-    flex-wrap: wrap;
-    row-gap: var(--space-1-5);
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
     justify-content: flex-start;
     align-items: center;
     padding: var(--space-1) var(--space-4-5);
@@ -2508,8 +2540,13 @@ body {
     z-index: 10;
 }
 
+.viewer-toolbar::-webkit-scrollbar {
+    display: none;
+}
+
 .toolbar-group {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: var(--space-0-5);
     white-space: nowrap;
@@ -2519,7 +2556,9 @@ body {
     width: 1px;
     height: 18px;
     align-self: center;
-    margin: 0 var(--space-2);
+    flex: 0 0 auto;
+    /* space-1 not space-2: the saved 4 x 8px is what lets the full row fit. */
+    margin: 0 var(--space-1);
     background: var(--line);
 }
 

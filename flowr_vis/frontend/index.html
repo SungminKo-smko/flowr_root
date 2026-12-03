@@ -27,7 +27,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261203-priism3">
+    <link rel="stylesheet" href="/static/style.css?v=20261203-priism4">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -1335,6 +1335,13 @@
                 </svg>
                 Load session
             </button>
+            <!-- Results-state secondary action (replaces Load session while a result
+                 set is on screen); toggled by _updateActionBar() in app.js. -->
+            <button class="btn btn-sm btn-outline actionbar-secondary hidden" id="edit-setup-btn"
+                type="button" onclick="setWorkbenchStage('setup')"
+                title="Back to the run setup (settings stay as they are)">
+                Edit setup
+            </button>
             <input type="file" id="main-session-file" accept=".json" class="hidden">
             <button id="generate-btn" class="btn btn-primary actionbar-primary" onclick="startGeneration()" disabled>
                 <span class="btn-icon"></span> Generate Ligands
@@ -1524,7 +1531,7 @@
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/app.js?v=20261203-priism3"></script>
+    <script src="/static/app.js?v=20261203-priism4"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

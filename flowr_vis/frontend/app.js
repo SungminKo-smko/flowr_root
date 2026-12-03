@@ -1019,9 +1019,34 @@ function handleLigandDrop(e) {
     }
 }
 
+/**
+ * Replacing the protein or the reference ligand wipes every generated round
+ * (the results were conditioned on the old inputs and the server job is reset).
+ * With the Setup stage editable after a run, that is one click away, so ask
+ * first. Returns true when it is safe to proceed.
+ *
+ * @param {string} what   'protein' | 'ligand' | 'structure' (for the message)
+ * @param {HTMLInputElement} [input]  file input to clear when the user cancels,
+ *                                    so choosing the same file again re-fires change
+ */
+function _confirmDiscardResults(what, input) {
+    const rounds = (state.allGeneratedResults || []).length;
+    if (!(state.generatedResults || []).length && !rounds) return true;
+    const n = (state.allGeneratedResults || []).reduce((a, r) => a + (r.results?.length || 0), 0)
+        || state.generatedResults.length;
+    const ok = window.confirm(
+        `Loading a new ${what} deletes the ${n} generated ligand${n === 1 ? '' : 's'} `
+        + 'from this session (they were generated for the current inputs). '
+        + 'Save them first if you need them.\n\nContinue?'
+    );
+    if (!ok && input) input.value = '';
+    return ok;
+}
+
 async function uploadProtein(input) { // NOSONAR
     const file = input.files[0];
     if (!file) return;
+    if (!_confirmDiscardResults('protein', input)) return;
 
     setBadge('loading', 'Uploading…');
     const formData = new FormData();
@@ -1149,6 +1174,7 @@ async function fetchFromRCSB() {
         showToast('Enter a valid 4-character PDB ID', 'error');
         return;
     }
+    if (!_confirmDiscardResults('protein')) return;
 
     const fetchBtn = document.getElementById('rcsb-fetch-btn');
     fetchBtn.disabled = true;
@@ -1342,6 +1368,7 @@ async function fetchFromRCSB() {
 async function uploadLigand(input) { // NOSONAR
     const file = input.files[0];
     if (!file) return;
+    if (!_confirmDiscardResults('ligand', input)) return;
 
     const isLBDD = state.workflowType === 'lbdd';
 
@@ -3254,7 +3281,14 @@ function _executeClearAll() { // NOSONAR
     if (inputBadge) setBadge('success', inputBadge);
     state.viewer.render();
 
-    // Sidebar is unlocked when back in reference view with no results
+    // The generated ligand is gone; frame the reference again (the view was
+    // zoomed on the deleted ligand / stale whole-scene fit).
+    _zoomToActiveLigand();
+    state.viewer.render();
+
+    // Inputs are still loaded: keep Generate enabled and re-derive which
+    // sections / guidance show (_resetGenerationSettings re-applies workflow mode).
+    updateGenerateBtn();
     _syncSidebarLock();
 
     // Nothing left to show in Results: back to the setup pane.
@@ -3368,6 +3402,7 @@ function _resetGenerationSettings() {
         if (sp) sp.textContent = val;
     };
     _setSlider('n-samples', 'n-samples-val', '100');
+    _updateActionBar();
     _setSlider('batch-size', 'batch-size-val', '25');
     _setSlider('integration-steps', 'steps-val', '100');
     _setSlider('pocket-cutoff', 'cutoff-val', '6.0');
@@ -3520,6 +3555,16 @@ function _updateSidebarVisibility() {
             if (!isLBDD) el.classList.add('hidden');
         });
     }
+
+    // Input hints belong to the "nothing chosen yet" state. _applyWorkflowMode
+    // strips .hidden from every .sbdd-only element (the hint included), and
+    // session restore / Clear all go through it with inputs still loaded, so
+    // derive the hint's visibility from the loaded inputs here rather than
+    // relying on each upload handler having hidden it once.
+    const inputChosen = !!state.ligandData || state.pocketOnlyMode || state.lbddScratchMode;
+    document.getElementById('sbdd-guidance')?.classList.toggle('hidden', isLBDD || inputChosen);
+    document.getElementById('lbdd-guidance')?.classList.toggle('hidden', !isLBDD || inputChosen);
+    if (inputChosen && !isLBDD) document.getElementById('pocket-only-toggle')?.classList.add('hidden');
 }
 
 async function startGeneration() { // NOSONAR
@@ -3750,16 +3795,36 @@ async function startGeneration() { // NOSONAR
         _activeGenerationController = null;
     }
 
-    // GPU released — revert badge to idle
-    _updateDeviceBadge('NO GPU', 'idle');
+    // Run over. On SLURM the GPU is released ("NO GPU" is true); a persistent
+    // local worker (MPS/CUDA/CPU) still owns its device, and claiming "NO GPU"
+    // while it is up misreports the machine. Ask the worker instead of assuming.
+    await _settleDeviceBadge();
 
     btn.disabled = false;
-    btn.innerHTML = '<span class="btn-icon"></span> Generate Ligands';
     btn.onclick = startGeneration;
     state._generating = false;
+    _updateActionBar();   // idle label: "Generate N more" now that a round exists
 
-    // Sync sidebar lock — stays locked if a generated ligand is active
+    // Run finished: release the hard freeze so Set up run is editable again
     _syncSidebarLock();
+}
+
+/** Post-run compute badge: the worker's real device if it is still up, else idle. */
+async function _settleDeviceBadge() {
+    try {
+        const r = await authFetch(`${API_BASE}/model-status`);
+        if (r.ok) {
+            const d = await r.json();
+            const dev = (d.device || '').toString();
+            if (d.worker_available !== false && dev && !['pending', 'unknown'].includes(dev.toLowerCase())) {
+                _updateDeviceBadge(dev, 'loaded');
+                return;
+            }
+        }
+    } catch (e) {
+        console.debug('Device status check failed:', e.message);
+    }
+    _updateDeviceBadge('NO GPU', 'idle');
 }
 
 /**
@@ -3783,22 +3848,27 @@ async function cancelGeneration() {
 }
 
 /**
- * Synchronise sidebar lock state with the current view.
- * After generation, the sidebar stays locked until the user is viewing
- * the reference ligand (activeView === 'ref'). This prevents ambiguity
- * about which ligand serves as the generation basis.
+ * Synchronise the setup pane's lock with the run state.
  *
- * During active generation (state._generating) this is a no-op —
- * the hard freeze from _freezeSidebar(true) takes precedence.
+ * Only a live run freezes the pane (the hard freeze from _freezeSidebar(true)
+ * in startGeneration, which makes this a no-op while it holds).
+ *
+ * History: in the old three-column layout the pane stayed locked after a run
+ * until the user was viewing the reference ligand (activeView === 'ref'). That
+ * guarded against editing the mask / mode / atom selection while the viewer
+ * showed a *generated* ligand, which those settings do not describe. In the
+ * two-stage workbench "Set up run" exists precisely to edit the setup and
+ * generate N more, so the lock is gone; the same ambiguity is instead removed
+ * at its source: entering the Setup stage switches the viewer back to the
+ * reference ligand (see setWorkbenchStage). Swapping the protein / ligand
+ * while results exist is guarded by _confirmDiscardResults().
  */
 function _syncSidebarLock() {
     if (state._generating) return;                       // hard-freeze active
-    const hasResults = state.generatedResults.length > 0;
-    const locked = hasResults && state.activeView !== 'ref';
-    _freezeSidebar(locked);
-    // Show / hide the hover hint overlay (only post-generation, not during)
+    _freezeSidebar(false);
+    // The "select reference ligand" banner belonged to the soft lock; never show it.
     const overlay = document.getElementById('sidebar-lock-overlay');
-    if (overlay) overlay.classList.toggle('hidden', !locked);
+    if (overlay) overlay.classList.add('hidden');
 }
 
 /**
@@ -4268,10 +4338,16 @@ async function renderResults(data) { // NOSONAR
     updateSaveSelectedCount();
 
     // ── Show first generated ligand (this also dims the reference) ──
-    if (data.results.length > 0) showGeneratedLigand(0);
+    if (data.results.length > 0) showGeneratedLigand(0, { passive: true });
 }
 
-function showGeneratedLigand(idx) { // NOSONAR
+/**
+ * @param {number} idx
+ * @param {{passive?: boolean}} [opts]  passive = selected by the app, not by a
+ *   user click (run completion, session restore, re-sort): refresh the 2D card
+ *   only if it is already open instead of popping it over the 3D structure.
+ */
+function showGeneratedLigand(idx, opts = {}) { // NOSONAR
     if (idx < 0 || idx >= state.generatedResults.length) return;
 
     state.activeResultIdx = idx;
@@ -4352,7 +4428,10 @@ function showGeneratedLigand(idx) { // NOSONAR
     }
 
     // Show 2D structure overlay (hide Interactions tab for LBDD)
-    showMol2D(result.smiles, `Ligand #${idx + 1}`, result.properties);
+    const _ov2d = document.getElementById('mol-2d-overlay');
+    if (!opts.passive || (_ov2d && !_ov2d.classList.contains('hidden'))) {
+        showMol2D(result.smiles, `Ligand #${idx + 1}`, result.properties);
+    }
     document.getElementById('tab-interactions')?.classList.toggle('hidden', state.workflowType === 'lbdd');
 
     // Reset interaction diagram cache so it reloads for new ligand
@@ -4602,10 +4681,21 @@ async function setOriginalAsReference() {
  * Switch the 3D viewer to show the reference ligand as full-atom.
  * Selected (checked) generated ligands are shown as transparent overlays.
  */
-function showReferenceLigandView() {
+/** Zoom to the ligand under inspection, falling back to the whole scene. */
+function _zoomToActiveLigand() {
+    const model = (state.activeView === 'gen' && state.generatedModel) || state.ligandModel || state.generatedModel;
+    if (model) state.viewer.zoomTo({ model }, 300);
+    else state.viewer.zoomTo();
+}
+
+function showReferenceLigandView(opts = {}) {
     if (!state.ligandModel) return;
+    // `quiet` = a programmatic switch (entering the Setup stage), not the user
+    // asking to look at the reference: leave the active viewer tab alone and
+    // do not pop the 2D overlay.
+    const quiet = !!opts.quiet;
     // Under an analysis tab the 3D canvas is hidden; selecting the reference means look at it.
-    if (_activeViewerView !== '3d') setViewerView('3d');
+    if (!quiet && _activeViewerView !== '3d') setViewerView('3d');
 
     state.activeView = 'ref';
 
@@ -4640,7 +4730,7 @@ function showReferenceLigandView() {
 
     // Update 2D overlay: show reference SMILES
     const refSmiles = document.getElementById('ligand-smiles')?.textContent || '';
-    if (refSmiles) {
+    if (refSmiles && !quiet) {
         showMol2D(refSmiles, '', state.refProperties);
     } else {
         closeMol2DOverlay();
@@ -5442,6 +5532,42 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
 // =========================================================================
 
 /**
+ * Action-bar state that depends on the stage and on whether results exist.
+ *
+ *  - primary: "Generate Ligands" for the first run; once a round exists the
+ *    next run adds to it, so "Generate N more" with N = the Samples value.
+ *  - secondary: "Load session" on the setup side; on the results side it is
+ *    replaced by "Edit setup" (a stage switch), per the two-stage mockup.
+ *
+ * Never touches the primary while a run is live (it reads "Cancel Generation").
+ */
+function _updateActionBar() {
+    const gen = document.getElementById('generate-btn');
+    const load = document.getElementById('load-session-btn');
+    const edit = document.getElementById('edit-setup-btn');
+    const setupPane = document.getElementById('setup-pane');
+    if (!gen || !setupPane) return;
+
+    const inResults = setupPane.classList.contains('hidden');
+    const hasResults = (state.generatedResults || []).length > 0;
+
+    if (edit && load) {
+        const showEdit = inResults && (hasResults || !!state._generating);
+        edit.classList.toggle('hidden', !showEdit);
+        load.classList.toggle('hidden', showEdit);
+    }
+
+    if (state._generating) return;
+    const n = Number.parseInt(document.getElementById('n-samples')?.value, 10);
+    const label = hasResults && n > 0 ? `Generate ${n} more` : 'Generate Ligands';
+    gen.innerHTML = `<span class="btn-icon"></span> ${label}`;
+}
+// Samples is a range input in the bar: keep "Generate N more" in step with it.
+document.addEventListener('input', (e) => {
+    if (e.target && e.target.id === 'n-samples') _updateActionBar();
+});
+
+/**
  * Switch the right pane between its two states.
  *
  * The workbench is two panes, not three: the 3D viewer on the left and one
@@ -5461,12 +5587,29 @@ function setWorkbenchStage(stage) {
     setupPane.classList.toggle('hidden', isResults);
     resultsPane.classList.toggle('hidden', !isResults);
 
+    if (!isResults) {
+        // The floating 2D card describes a result / the reference the user
+        // clicked in Results; it must not follow them into Set up run, where
+        // it would cover the structure they are configuring against.
+        closeMol2DOverlay();
+        // The mask / mode / atom-selection controls describe the REFERENCE
+        // ligand. While the viewer still shows a generated ligand (the state a
+        // finished run leaves it in) they would be edited against the wrong
+        // molecule - the ambiguity the old post-run lock existed to prevent -
+        // so show the reference whenever the user is on the setup stage.
+        if (state.activeView === 'gen' && state.ligandModel && !state._restoringSession) {
+            showReferenceLigandView({ quiet: true });
+        }
+    }
+
     [['stage-tab-setup', !isResults], ['stage-tab-results', isResults]].forEach(([id, on]) => {
         const tab = document.getElementById(id);
         if (!tab) return;
         tab.classList.toggle('on', on);
         tab.setAttribute('aria-selected', on ? 'true' : 'false');
     });
+
+    _updateActionBar();
 
     // The viewer box does not change size across the switch, but the two
     // panes can differ in scrollbar presence; a resize() is cheap insurance.
@@ -6321,7 +6464,7 @@ async function restoreSession(session, fromLanding) {
             used_optimization: state.genUsedOptimization,
         });
         if (state.activeResultIdx >= 0 && state.activeResultIdx < state.generatedResults.length) {
-            showGeneratedLigand(state.activeResultIdx);
+            showGeneratedLigand(state.activeResultIdx, { passive: true });
         }
         // Sync Select All button with checkbox state
         updateSaveSelectedCount();
@@ -6345,8 +6488,16 @@ async function restoreSession(session, fromLanding) {
     // ── Clear restore flag, then apply final view + zoom ──
     state._restoringSession = false;
     _restoreViewState(session.viewState || {});
-    state.viewer.zoomTo();
+    // Frame the ligand (the generated one when that is what the session was
+    // showing), as the normal upload / generation paths do. A bare zoomTo()
+    // fits the whole protein and leaves the ligand a few pixels wide.
+    _zoomToActiveLigand();
     state.viewer.render();
+
+    // Restore writes proteinData/ligandData directly, bypassing the upload
+    // handlers that normally enable the button.
+    updateGenerateBtn();
+    _syncSidebarLock();
 
     // Programmatic restores (seed, non-bubbling events, radios) bypass the
     // summary's listeners; refresh it and land on the stage that has content.
@@ -9201,7 +9352,7 @@ function _rerenderResultsList() {
     list.appendChild(section);
     updateSaveSelectedCount();
 
-    if (state.generatedResults.length > 0) showGeneratedLigand(0);
+    if (state.generatedResults.length > 0) showGeneratedLigand(0, { passive: true });
 }
 
 async function applyRankSelect() {
