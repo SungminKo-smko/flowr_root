@@ -27,7 +27,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261203-priism5">
+    <link rel="stylesheet" href="/static/style.css?v=20261203-priism6">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -36,127 +36,215 @@
 
     <!-- ===== ENTRY / LANDING PAGE ===== -->
     <div id="landing-page" class="landing-page hidden">
-        <div class="landing-card">
-            <div class="landing-logo">
-                <h1 class="landing-title">PRIISM</h1>
-                <span class="brand-full">Predictive Research Intelligence Integrating Structure &amp; Morphology</span>
-            </div>
-            <p class="landing-subtitle">Flow Matching for Structure-Aware Ligand Generation</p>
+        <!-- Header: wordmark + expansion + tagline. #ckpt-dir-text keeps its id (app.js rewrites it on workflow
+             change); it now reports only what the page knows: directory and checkpoint count. -->
+        <header class="landing-top">
+            <h1 class="landing-title">PRIISM</h1>
+            <span class="brand-full">Predictive Research Intelligence Integrating Structure &amp; Morphology</span>
+            <span class="landing-vrule" aria-hidden="true"></span>
+            <span class="landing-tagline">Flow matching for structure-aware ligand generation</span>
+            <span class="landing-spacer"></span>
+            <span class="landing-dir" id="ckpt-dir-text">
+                <code>ckpts/sbdd</code> · loading…
+            </span>
+        </header>
 
-            <div class="landing-divider"></div>
+        <div class="landing-body">
+            <!-- ── START: workflow + checkpoint ── -->
+            <section class="landing-start" aria-labelledby="landing-start-h">
+                <div class="landing-panehead">
+                    <h2 id="landing-start-h">Start a new run</h2>
+                    <span class="landing-spacer"></span>
+                    <p>Pick a workflow, then the checkpoint it will run on.</p>
+                </div>
 
-            <!-- Workflow selection -->
-            <h2 class="landing-section-title">Workflow</h2>
-            <div class="workflow-selector">
-                <button type="button" class="workflow-card selected" id="wf-sbdd" onclick="onWorkflowSelect('sbdd')">
-                    <div class="workflow-card-icon">
-                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                            <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5" fill="none"
-                                opacity="0.5" />
-                            <circle cx="10" cy="10" r="3" fill="currentColor" opacity="0.6" />
-                            <circle cx="6" cy="6" r="1.5" fill="currentColor" opacity="0.4" />
-                            <circle cx="14" cy="6" r="1.5" fill="currentColor" opacity="0.4" />
-                            <circle cx="6" cy="14" r="1.5" fill="currentColor" opacity="0.4" />
-                            <circle cx="14" cy="14" r="1.5" fill="currentColor" opacity="0.4" />
+                <div class="landing-sec">
+                    <div class="landing-sech">
+                        <h3>Workflow</h3>
+                        <span class="landing-hint">determines which controls the workbench shows</span>
+                    </div>
+                    <div class="workflow-selector">
+                        <button type="button" class="workflow-card selected" id="wf-sbdd"
+                            onclick="onWorkflowSelect('sbdd')">
+                            <div class="workflow-card-icon">
+                                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                                    <circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.5" fill="none"
+                                        opacity="0.5" />
+                                    <circle cx="10" cy="10" r="3" fill="currentColor" opacity="0.6" />
+                                    <circle cx="6" cy="6" r="1.5" fill="currentColor" opacity="0.4" />
+                                    <circle cx="14" cy="6" r="1.5" fill="currentColor" opacity="0.4" />
+                                    <circle cx="6" cy="14" r="1.5" fill="currentColor" opacity="0.4" />
+                                    <circle cx="14" cy="14" r="1.5" fill="currentColor" opacity="0.4" />
+                                </svg>
+                            </div>
+                            <div class="workflow-card-body">
+                                <span class="workflow-card-title">Structure-Based (SBDD)</span>
+                                <span class="workflow-card-desc">Generate ligands conditioned on a protein pocket.
+                                    Poses plus a predicted binding affinity per molecule.</span>
+                                <span class="workflow-card-needs"><b>needs</b> protein PDB/CIF + reference ligand, or
+                                    pocket-only · <b>gives</b> poses, pIC50/pKi/pKd/pEC50, PoseBusters</span>
+                            </div>
+                        </button>
+                        <button type="button" class="workflow-card" id="wf-lbdd" onclick="onWorkflowSelect('lbdd')">
+                            <div class="workflow-card-icon">
+                                <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                                    <rect x="4" y="7" width="12" height="6" rx="3" stroke="currentColor"
+                                        stroke-width="1.5" fill="none" opacity="0.5" />
+                                    <circle cx="10" cy="10" r="2" fill="currentColor" opacity="0.5" />
+                                </svg>
+                            </div>
+                            <div class="workflow-card-body">
+                                <span class="workflow-card-title">Ligand-Based (LBDD)</span>
+                                <span class="workflow-card-desc">Generate novel molecules from a reference ligand or
+                                    from scratch, with no protein.</span>
+                                <span class="workflow-card-needs"><b>needs</b> an SDF/MOL or SMILES reference, or
+                                    nothing at all · <b>gives</b> molecules; no protein pose, no PoseBusters</span>
+                            </div>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="landing-sec landing-sec-grow">
+                    <div class="landing-sech">
+                        <h3>Checkpoint</h3>
+                        <!-- Base vs project: the original radio pair (same name/ids/handlers), restyled as a
+                             segmented switch so the Base / Project-specific distinction survives. -->
+                        <div class="landing-seg" role="group" aria-label="Checkpoint type">
+                            <label class="landing-seg-opt" id="opt-base">
+                                <input type="radio" name="ckpt-type" value="base" checked
+                                    onchange="onCkptTypeChange('base')">
+                                <span>Base Model</span>
+                            </label>
+                            <label class="landing-seg-opt" id="opt-project">
+                                <input type="radio" name="ckpt-type" value="project"
+                                    onchange="onCkptTypeChange('project')">
+                                <span>Project-specific Model</span>
+                            </label>
+                        </div>
+                        <span class="landing-hint" id="ckpt-table-hint">pre-trained base checkpoints</span>
+                    </div>
+
+                    <!-- The two dropdowns stay in the DOM as the hidden source of truth: app.js reads
+                         _selectedCkptPath from whichever is active. The visible control is the table. -->
+                    <div class="landing-source" hidden>
+                        <div id="base-select-group" class="landing-select-group">
+                            <label class="landing-select-label" for="base-ckpt-select">Checkpoint</label>
+                            <select id="base-ckpt-select" class="landing-select">
+                                <option value="">Loading…</option>
+                            </select>
+                        </div>
+                        <div id="project-select-group" class="landing-select-group hidden">
+                            <label class="landing-select-label" for="project-ckpt-select">Project</label>
+                            <select id="project-ckpt-select" class="landing-select">
+                                <option value="">Loading…</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="ckpt-table-wrap">
+                        <table class="ckpt-table" id="ckpt-table">
+                            <thead>
+                                <tr>
+                                    <th class="c-sel"><span class="sr-only">Select</span></th>
+                                    <th>File</th>
+                                    <th>Width (d_model)</th>
+                                    <th>Affinity head</th>
+                                    <th>Trained on</th>
+                                    <th class="c-num">Size</th>
+                                    <th>Modified</th>
+                                </tr>
+                            </thead>
+                            <tbody id="ckpt-table-body">
+                                <tr class="ckpt-empty">
+                                    <td colspan="7">Loading…</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="ckpt-detail" id="ckpt-detail">
+                        <div class="ckpt-detail-blk">
+                            <h4>Selected checkpoint</h4>
+                            <div id="ckpt-detail-kv" class="ckpt-kv"></div>
+                        </div>
+                        <div class="ckpt-detail-blk">
+                            <h4>Workbench modes</h4>
+                            <div class="ckpt-modes">
+                                <span>De Novo</span><span>Substructure Inpainting</span>
+                                <span>Scaffold Hopping</span><span>Scaffold Elaboration</span>
+                                <span>Linker Inpainting</span><span>Core Growing</span>
+                                <span>Fragment Growing</span>
+                            </div>
+                        </div>
+                        <div class="ckpt-detail-blk">
+                            <h4>Before you launch</h4>
+                            <p class="ckpt-notes" id="ckpt-notes">The checkpoint is registered now; the model itself
+                                loads when you press Generate. The workbench opens empty, so load your inputs there.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ── RESTORE ── -->
+            <section class="landing-restore" aria-labelledby="landing-restore-h">
+                <div class="landing-panehead">
+                    <h2 id="landing-restore-h">Restore Previous Session</h2>
+                </div>
+                <div class="landing-restore-inner">
+                    <p class="landing-restore-desc">Load a previously saved session file to continue where you left
+                        off. The page keeps no history of its own, so the file is the only way back.</p>
+                    <div class="landing-restore-dropzone" id="landing-restore-dropzone">
+                        <svg class="landing-restore-icon" width="32" height="32" viewBox="0 0 24 24" fill="none"
+                            stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                            <line x1="12" y1="18" x2="12" y2="12" />
+                            <polyline points="9 15 12 12 15 15" />
                         </svg>
+                        <span class="landing-restore-text">Drop a session file here or click to browse</span>
+                        <span class="landing-restore-sub"><code>priism-session-….json</code></span>
+                        <input type="file" id="landing-session-file" accept=".json" class="landing-restore-file-input">
                     </div>
-                    <div class="workflow-card-body">
-                        <span class="workflow-card-title">Structure-Based</span>
-                        <span class="workflow-card-desc">Generate ligands conditioned on a protein pocket</span>
+
+                    <div class="landing-sech">
+                        <h3>What a session file contains</h3>
                     </div>
-                </button>
-                <button type="button" class="workflow-card" id="wf-lbdd" onclick="onWorkflowSelect('lbdd')">
-                    <div class="workflow-card-icon">
-                        <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                            <rect x="4" y="7" width="12" height="6" rx="3" stroke="currentColor" stroke-width="1.5"
-                                fill="none" opacity="0.5" />
-                            <circle cx="10" cy="10" r="2" fill="currentColor" opacity="0.5" />
-                        </svg>
+                    <ul class="landing-restore-list">
+                        <li>The workflow and checkpoint path it was run with</li>
+                        <li>Your protein and reference ligand, as uploaded</li>
+                        <li>Every generated ligand and its properties, across all rounds</li>
+                        <li>Run settings, fixed atoms, view state and prior placement</li>
+                    </ul>
+                    <div class="landing-sech">
+                        <h3>How to get one</h3>
                     </div>
-                    <div class="workflow-card-body">
-                        <span class="workflow-card-title">Ligand-Based</span>
-                        <span class="workflow-card-desc">Generate novel molecules from a reference ligand or from
-                            scratch</span>
-                    </div>
-                </button>
+                    <p class="landing-restore-how">Press <b>SAVE</b> in the workbench top bar. It downloads
+                        a <code>priism-session-&lt;timestamp&gt;.json</code> file to your machine. Restoring needs the
+                        checkpoint to still exist at the saved path.</p>
+                </div>
+            </section>
+        </div>
+
+        <!-- Sticky launch bar: summary, inline no-affinity warning, status, Launch. -->
+        <div class="landing-actionbar">
+            <div class="landing-summary" id="landing-summary" aria-live="polite"></div>
+            <div class="landing-warn hidden" id="landing-affinity-warn" role="alert">
+                This checkpoint has no affinity head — the affinity column, ranking and affinity plot stay empty for
+                the whole session.
             </div>
-
-            <div class="landing-divider"></div>
-
-            <!-- Checkpoint selection -->
-            <h2 class="landing-section-title">Select Model Checkpoint</h2>
-
-            <div class="landing-options">
-                <label class="landing-option" id="opt-base">
-                    <input type="radio" name="ckpt-type" value="base" checked onchange="onCkptTypeChange('base')">
-                    <div class="landing-option-content">
-                        <span class="landing-option-label">Base Model</span>
-                        <span class="landing-option-desc">Pre-trained base checkpoint</span>
-                    </div>
-                </label>
-                <label class="landing-option" id="opt-project">
-                    <input type="radio" name="ckpt-type" value="project" onchange="onCkptTypeChange('project')">
-                    <div class="landing-option-content">
-                        <span class="landing-option-label">Project-specific Model</span>
-                        <span class="landing-option-desc">Fine-tuned checkpoint for a specific project</span>
-                    </div>
-                </label>
-            </div>
-
-            <!-- Base model dropdown -->
-            <div id="base-select-group" class="landing-select-group">
-                <label class="landing-select-label" for="base-ckpt-select">Checkpoint</label>
-                <select id="base-ckpt-select" class="landing-select">
-                    <option value="">Loading…</option>
-                </select>
-            </div>
-
-            <!-- Project model dropdown -->
-            <div id="project-select-group" class="landing-select-group hidden">
-                <label class="landing-select-label" for="project-ckpt-select">Project</label>
-                <select id="project-ckpt-select" class="landing-select">
-                    <option value="">Loading…</option>
-                </select>
-            </div>
-
-            <!-- Status message -->
+            <span class="landing-spacer"></span>
+            <!-- Launch status: same id and classes app.js drives (loading / success / error). -->
             <div id="landing-status" class="landing-status hidden"></div>
-
-            <!-- Launch button -->
-            <button id="launch-btn" class="btn btn-primary btn-block landing-launch" onclick="launchApp()" disabled>
+            <button id="launch-btn" class="btn btn-primary landing-launch" onclick="launchApp()" disabled>
                 Launch
             </button>
-
-            <p class="landing-footer-text" id="ckpt-dir-text">
-                Checkpoint files are loaded from the <code>ckpts/sbdd</code> directory.
-            </p>
-            <!-- LICENSE clause 4 attribution (the workbench footer was removed). -->
+        </div>
+        <!-- LICENSE clause 4 attribution (the workbench footer was removed). -->
+        <footer class="landing-foot">
             <p class="landing-footer-text" id="attribution-text">
                 PRIISM is built on FLOWR.ui (source-available, see <code>flowr_vis/LICENSE</code>).
             </p>
-        </div>
-
-        <!-- Session restore divider (between cards) -->
-        <div class="landing-or-divider">
-            <span>or</span>
-        </div>
-
-        <!-- Session restore card (separate card) -->
-        <div class="landing-card landing-restore-card">
-            <h2 class="landing-section-title">Restore Previous Session</h2>
-            <p class="landing-restore-desc">Load a previously saved session file to continue where you left off.</p>
-            <div class="landing-restore-dropzone" id="landing-restore-dropzone">
-                <svg class="landing-restore-icon" width="32" height="32" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                    <line x1="12" y1="18" x2="12" y2="12" />
-                    <polyline points="9 15 12 12 15 15" />
-                </svg>
-                <span class="landing-restore-text">Drop a session file here or click to browse</span>
-                <input type="file" id="landing-session-file" accept=".json" class="landing-restore-file-input">
-            </div>
-        </div>
+        </footer>
     </div>
 
     <!-- ===== MAIN APP (hidden until launch) ===== -->
@@ -1552,7 +1640,7 @@
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/app.js?v=20261203-priism5"></script>
+    <script src="/static/app.js?v=20261203-priism6"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

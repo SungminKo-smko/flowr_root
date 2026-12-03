@@ -462,12 +462,7 @@ function onWorkflowSelect(wf) {
     if (card) card.classList.add('selected');
     // Re-fetch checkpoints for the selected workflow (sbdd → ckpts/sbdd, lbdd → ckpts/lbdd)
     _fetchCheckpoints(wf);
-    // Update checkpoint directory text
-    const ckptDirText = document.getElementById('ckpt-dir-text');
-    if (ckptDirText) {
-        const dir = wf === 'lbdd' ? 'ckpts/lbdd' : 'ckpts/sbdd';
-        ckptDirText.innerHTML = `Checkpoint files are loaded from the <code>${dir}</code> directory.`;
-    }
+    _updateCkptDirText();
 }
 
 async function _fetchCheckpoints(workflow) {
@@ -480,6 +475,7 @@ async function _fetchCheckpoints(workflow) {
     }
     populateBaseSelect();
     populateProjectSelect();
+    _updateCkptDirText();
     onCkptTypeChange(document.querySelector('input[name="ckpt-type"]:checked')?.value || 'base');
 }
 
@@ -584,6 +580,9 @@ function onCkptTypeChange(type) {
         baseGroup.classList.add('hidden');
         projGroup.classList.remove('hidden');
     }
+    // The table shows only the active type's rows, so it is rebuilt here
+    // (type switch / workflow reload) and merely re-highlighted on selection.
+    _renderCkptTable(type);
     onCkptSelectChange();
 }
 
@@ -596,6 +595,191 @@ function onCkptSelectChange() {
     _selectedCkptPath = sel.value || null;
     const btn = document.getElementById('launch-btn');
     btn.disabled = !_selectedCkptPath;
+    _syncCkptSelectionUI();
+}
+
+// ── Checkpoint table (visible control; the <select>s above remain the source of truth) ──
+
+/** All checkpoints for the current workflow, flattened; project rows carry their project_id. */
+function _allCkpts() {
+    const out = (_ckptData.base || []).map(c => ({ ...c, _project: null }));
+    (_ckptData.project || []).forEach(p => (p.checkpoints || []).forEach(c => out.push({ ...c, _project: p.project_id })));
+    return out;
+}
+
+function _updateCkptDirText() {
+    const el = document.getElementById('ckpt-dir-text');
+    if (!el) return;
+    const dir = _selectedWorkflow === 'lbdd' ? 'ckpts/lbdd' : 'ckpts/sbdd';
+    const n = _allCkpts().length;
+    el.innerHTML = `<code>${dir}</code> · ${n} checkpoint${n === 1 ? '' : 's'}`;
+}
+
+function _fmtBytes(n) {
+    if (typeof n !== 'number' || !isFinite(n) || n < 0) return '—';
+    if (n >= 1073741824) return (n / 1073741824).toFixed(2) + ' GB';
+    return Math.max(1, Math.round(n / 1048576)) + ' MB';
+}
+
+function _fmtDate(t) {
+    if (typeof t !== 'number' || !isFinite(t)) return '—';
+    return new Date(t * 1000).toLocaleDateString('sv-SE'); // YYYY-MM-DD, local
+}
+
+function _ckptCell(text, cls) {
+    const td = document.createElement('td');
+    if (cls) td.className = cls;
+    td.textContent = text;
+    return td;
+}
+
+function _renderCkptTable(type) {
+    const body = document.getElementById('ckpt-table-body');
+    const table = document.getElementById('ckpt-table');
+    if (!body) return;
+    // Affinity prediction is an SBDD feature; the LBDD list has no meaningful affinity column.
+    table?.classList.toggle('is-lbdd', _selectedWorkflow === 'lbdd');
+    const hint = document.getElementById('ckpt-table-hint');
+    if (hint) hint.textContent = type === 'base'
+        ? 'pre-trained base checkpoints'
+        : 'fine-tuned checkpoints, grouped by project';
+    body.textContent = '';
+
+    const rows = [];
+    if (type === 'base') {
+        (_ckptData.base || []).forEach(c => rows.push({ ckpt: c, project: null }));
+    } else {
+        (_ckptData.project || []).forEach(p => (p.checkpoints || []).forEach(c => rows.push({ ckpt: c, project: p.project_id })));
+    }
+    if (!rows.length) {
+        const tr = document.createElement('tr');
+        tr.className = 'ckpt-empty';
+        const td = _ckptCell(type === 'base' ? 'No base checkpoints found' : 'No project checkpoints found');
+        td.colSpan = 7;
+        tr.appendChild(td);
+        body.appendChild(tr);
+        return;
+    }
+
+    const frag = document.createDocumentFragment();
+    let lastProject = null;
+    rows.forEach(({ ckpt, project }) => {
+        if (project !== null && project !== lastProject) {
+            const g = document.createElement('tr');
+            g.className = 'ckpt-group';
+            const gh = _ckptCell(project);
+            gh.colSpan = 7;
+            g.appendChild(gh);
+            frag.appendChild(g);
+            lastProject = project;
+        }
+        const meta = ckpt.meta || null; // null = unreadable / torch unavailable -> em dashes
+        const tr = document.createElement('tr');
+        tr.className = 'ckpt-row';
+        tr.dataset.path = ckpt.path;
+
+        const tdSel = document.createElement('td');
+        tdSel.className = 'c-sel';
+        const radio = document.createElement('input');
+        radio.type = 'radio';
+        radio.name = 'ckpt-row';
+        radio.value = ckpt.path;
+        radio.setAttribute('aria-label', `Select ${ckpt.name}`);
+        radio.addEventListener('change', () => _pickCkptRow(ckpt.path));
+        tdSel.appendChild(radio);
+        tr.appendChild(tdSel);
+
+        tr.appendChild(_ckptCell(ckpt.name, 'c-name'));
+        tr.appendChild(_ckptCell(meta && meta.d_model != null ? String(meta.d_model) : '—', 'c-data'));
+
+        const tdAff = document.createElement('td');
+        tdAff.className = 'c-aff';
+        if (meta && meta.affinity === true) {
+            tdAff.innerHTML = '<span class="ckpt-badge yes">yes</span>';
+        } else if (meta && meta.affinity === false) {
+            tdAff.innerHTML = '<span class="ckpt-badge no">no</span>';
+        } else {
+            tdAff.textContent = '—';
+        }
+        tr.appendChild(tdAff);
+
+        tr.appendChild(_ckptCell(meta && meta.dataset ? meta.dataset : '—', 'c-data'));
+        tr.appendChild(_ckptCell(_fmtBytes(ckpt.size), 'c-data c-num'));
+        tr.appendChild(_ckptCell(_fmtDate(ckpt.mtime), 'c-data'));
+
+        // Whole row is the hit target; the radio keeps keyboard and AT semantics.
+        tr.addEventListener('click', (e) => {
+            if (e.target === radio) return;
+            radio.checked = true;
+            _pickCkptRow(ckpt.path);
+        });
+        frag.appendChild(tr);
+    });
+    body.appendChild(frag);
+}
+
+/** A table row was chosen: write it into the active hidden <select> and run the normal selection path. */
+function _pickCkptRow(path) {
+    const type = document.querySelector('input[name="ckpt-type"]:checked')?.value || 'base';
+    const sel = document.getElementById(type === 'base' ? 'base-ckpt-select' : 'project-ckpt-select');
+    if (!sel || sel.disabled) return;
+    sel.value = path;
+    onCkptSelectChange();
+}
+
+/** Re-highlight the chosen row and refresh the detail strip, summary line and no-affinity warning. */
+function _syncCkptSelectionUI() {
+    const path = _selectedCkptPath;
+    document.querySelectorAll('#ckpt-table-body .ckpt-row').forEach(tr => {
+        const on = tr.dataset.path === path;
+        tr.classList.toggle('on', on);
+        const r = tr.querySelector('input[type="radio"]');
+        if (r) r.checked = on;
+    });
+
+    const ckpt = path ? _allCkpts().find(c => c.path === path) : null;
+    const meta = ckpt?.meta || null;
+    const isSbdd = _selectedWorkflow !== 'lbdd';
+
+    const kv = document.getElementById('ckpt-detail-kv');
+    if (kv) {
+        kv.textContent = '';
+        const add = (k, v) => {
+            const row = document.createElement('div');
+            row.className = 'ckpt-kv-row';
+            const kk = document.createElement('span');
+            kk.textContent = k;
+            const vv = document.createElement('b');
+            vv.textContent = v;
+            row.append(kk, vv);
+            kv.appendChild(row);
+        };
+        // The file name is already highlighted in the table, so it is not repeated here.
+        if (!ckpt) {
+            add('d_model', '—');
+        } else {
+            add('d_model', meta?.d_model != null ? String(meta.d_model) : '—');
+            if (isSbdd) add('affinity head', meta ? (meta.affinity === true ? 'yes' : meta.affinity === false ? 'no' : '—') : '—');
+            add('architecture', meta?.architecture || '—');
+            add('trained on', meta?.dataset || '—');
+            add('global step', meta?.global_step != null ? String(meta.global_step) : '—');
+        }
+    }
+
+    // Choice-time warning: only a definite `false` warns. null (unreadable) stays silent.
+    // SBDD only: the affinity head is an SBDD feature, so LBDD checkpoints must not trigger it.
+    const warn = document.getElementById('landing-affinity-warn');
+    if (warn) warn.classList.toggle('hidden', !(isSbdd && meta && meta.affinity === false));
+
+    const sum = document.getElementById('landing-summary');
+    if (sum) {
+        sum.textContent = '';
+        sum.append(isSbdd ? 'Structure-based · ' : 'Ligand-based · ');
+        const b = document.createElement('b');
+        b.textContent = ckpt ? ckpt.name : 'no checkpoint';
+        sum.appendChild(b);
+        if (meta && meta.d_model != null) sum.append(` · d_model ${meta.d_model}`);
+    }
 }
 
 async function launchApp() {

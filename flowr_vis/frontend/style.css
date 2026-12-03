@@ -3675,6 +3675,9 @@ button.result-card {
 
 /* ==========================================================================
    LANDING / ENTRY PAGE
+   Two regions side by side (start | restore) between a header and a sticky
+   launch bar, per docs/mockups/landing-split.html. The old 520px column is
+   gone; below 1100px the regions stack and the page itself scrolls.
    ========================================================================== */
 
 .landing-page {
@@ -3683,12 +3686,9 @@ button.result-card {
     z-index: 2000;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: var(--ground);
+    background: var(--surface);
     animation: landingFadeIn 0.5s ease;
-    overflow-y: auto;
-    padding: var(--space-10) var(--space-4);
+    overflow: hidden;
 }
 
 @keyframes landingFadeIn {
@@ -3715,326 +3715,179 @@ button.result-card {
     }
 }
 
-.landing-card {
-    width: 520px;
-    max-width: 92vw;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: var(--space-9) var(--space-8) var(--space-7);
-    text-align: center;
+.landing-spacer {
+    flex: 1;
 }
 
-/* The landing page has room for the whole lockup: wordmark over
-   expansion, both in ink. */
-.landing-logo {
+/* Visually hidden but available to assistive tech (table select-column header). */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* ── Header ── */
+.landing-top {
+    flex: 0 0 var(--bar-h);
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: var(--space-1-5);
-    margin-bottom: var(--space-3);
+    gap: var(--space-3-5);
+    padding: 0 var(--space-5);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    min-width: 0;
 }
 
 .landing-title {
-    font-size: var(--text-5xl);
+    font-size: var(--text-2xl);
     font-weight: var(--weight-black);
     font-stretch: var(--stretch-brand);
     letter-spacing: 0.02em;
     line-height: var(--leading-none);
     color: var(--ink);
+    flex: 0 0 auto;
 }
 
-.landing-logo .brand-full {
-    font-size: var(--text-sm);
-    white-space: normal;
-    overflow: visible;
-    text-align: center;
-}
-
-.landing-subtitle {
-    font-size: var(--text-md);
-    font-stretch: var(--stretch-label);
-    color: var(--ink-2);
-    margin-bottom: 0;
-}
-
-.landing-divider {
-    height: 1px;
-    background: var(--line);
-    margin: var(--space-6) 0 var(--space-5);
-}
-
-.landing-section-title {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-bold);
-    font-stretch: var(--stretch-label);
-    color: var(--ink);
-    text-transform: uppercase;
-    letter-spacing: 1.2px;
-    margin-bottom: var(--space-3-5);
-}
-
-/* Radio options */
-.landing-options {
-    display: flex;
-    gap: var(--space-2-5);
-    margin-bottom: var(--space-4-5);
-}
-
-.landing-option {
-    flex: 1;
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2-5);
-    padding: var(--space-3) var(--space-3-5);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    cursor: pointer;
-    transition: all 0.2s;
-    background: var(--surface);
-    text-align: left;
-}
-
-.landing-option:hover {
-    border-color: var(--ink-3);
-    background: var(--ground);
-}
-
-.landing-option:has(input:checked) {
-    border-color: var(--accent);
-    background: var(--accent-tint);
-    box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.landing-option input[type="radio"] {
-    accent-color: var(--accent);
-    margin-top: var(--space-0-5);
-    flex-shrink: 0;
-}
-
-.landing-option-content {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-0-5);
-}
-
-.landing-option-label {
-    font-size: var(--text-md);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-}
-
-.landing-option-desc {
-    font-size: var(--text-sm);
-    color: var(--ink-2);
-    line-height: var(--leading-snug);
-}
-
-/* Dropdowns */
-.landing-select-group {
-    text-align: left;
-    margin-bottom: var(--space-4-5);
-}
-
-.landing-select-label {
-    display: block;
-    font-size: var(--text-base);
-    font-weight: var(--weight-medium);
-    color: var(--ink-2);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: var(--space-1-5);
-}
-
-.landing-select {
-    width: 100%;
-    padding: var(--space-2-5) var(--space-3-5);
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--surface);
-    color: var(--ink);
-    font-family: var(--font-ui);
-    font-size: var(--text-md);
-    cursor: pointer;
-    transition: border-color 0.2s;
-    appearance: none;
-    -webkit-appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238592A1' d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 12px center;
-    background-size: 12px;
-    padding-right: var(--space-8);
-}
-
-.landing-select:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-tint);
-}
-
-.landing-select:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-}
-
-/* Status */
-.landing-status {
-    padding: var(--space-2-5) var(--space-3-5);
-    border-radius: var(--radius);
-    font-size: var(--text-base);
-    margin-bottom: var(--space-3-5);
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.landing-status.status-loading {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
-    border: 1px solid var(--line);
-}
-
-.landing-status.status-success {
-    background: var(--success-tint);
-    color: var(--success);
-    border: 1px solid var(--line);
-}
-
-.landing-status.status-error {
-    background: var(--danger-tint);
-    color: var(--danger);
-    border: 1px solid var(--line);
-}
-
-.landing-launch {
-    margin-top: var(--space-1);
-    margin-bottom: var(--space-4);
-    font-size: var(--text-md);
-    padding: var(--space-3) var(--space-3-5);
-    letter-spacing: 0.8px;
-    font-weight: var(--weight-semibold);
-    text-transform: uppercase;
-}
-
-.landing-footer-text {
-    font-size: var(--text-sm);
-    color: var(--ink-2);
-    margin: 0;
-}
-
-.landing-footer-text code {
-    font-family: var(--font-data);
-    background: var(--ground);
-    border: 1px solid var(--line);
-    padding: var(--space-px) var(--space-1-5);
-    border-radius: 3px;
-    font-size: var(--text-sm);
-}
-
-/* ── Session restore (landing page) ── */
-.landing-or-divider {
-    display: flex;
-    align-items: center;
-    width: 520px;
-    max-width: 92vw;
-    margin: 0;
-    padding: var(--space-4) 0;
-    gap: var(--space-3-5);
-}
-
-.landing-or-divider::before,
-.landing-or-divider::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: var(--line);
-}
-
-.landing-or-divider span {
-    font-size: var(--text-xs);
-    font-stretch: var(--stretch-label);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--ink-2);
-    font-weight: var(--weight-semibold);
-}
-
-.landing-restore-card {
-    padding: var(--space-7) var(--space-9) var(--space-6);
-    text-align: center;
-}
-
-.landing-restore-desc {
-    font-size: var(--text-base);
-    color: var(--ink-2);
-    margin-bottom: var(--space-3);
-}
-
-.landing-restore-dropzone {
-    position: relative;
-    border: 1px dashed var(--line);
-    border-radius: var(--radius);
-    padding: var(--space-6) var(--space-4);
-    cursor: pointer;
-    transition: border-color 0.2s, background 0.2s;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--space-2);
-}
-
-.landing-restore-dropzone:hover,
-.landing-restore-dropzone.drag-over {
-    border-color: var(--accent);
-    background: var(--accent-tint);
-}
-
-.landing-restore-icon {
+.landing-top .brand-full {
+    flex: 0 1 auto;
     color: var(--ink-3);
 }
 
-.landing-restore-text {
-    font-size: var(--text-base);
-    color: var(--ink-2);
+.landing-vrule {
+    width: 1px;
+    height: 22px;
+    background: var(--line);
+    flex: 0 0 auto;
 }
 
-.landing-restore-text code {
+.landing-tagline {
+    font-size: var(--text-xs);
+    font-stretch: var(--stretch-narrow);
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.landing-dir {
     font-family: var(--font-data);
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+.landing-dir code {
+    font-family: inherit;
+}
+
+/* ── Body: two regions ── */
+.landing-body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+}
+
+.landing-start {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    overflow-y: auto;
+}
+
+.landing-restore {
+    flex: 0 0 420px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
     background: var(--ground);
-    padding: var(--space-px) var(--space-1-5);
-    border-radius: 3px;
+    overflow-y: auto;
+}
+
+.landing-panehead {
+    flex: 0 0 var(--bar-h);
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 var(--space-7);
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+}
+
+.landing-panehead h2 {
+    font-size: var(--text-2xl);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-head);
+    letter-spacing: -0.01em;
+    color: var(--ink);
+}
+
+.landing-panehead p {
     font-size: var(--text-sm);
+    color: var(--ink-3);
 }
 
-.landing-restore-file-input {
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    cursor: pointer;
+.landing-sec {
+    padding: var(--space-4) var(--space-7);
+    border-bottom: 1px solid var(--line);
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   WORKFLOW SELECTOR (SBDD / LBDD cards)
-   ═══════════════════════════════════════════════════════════════ */
+.landing-sec-grow {
+    flex: 1;
+    border-bottom: none;
+    padding-bottom: var(--space-4);
+}
+
+.landing-sech {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-3);
+}
+
+.landing-sech h3 {
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-stretch: var(--stretch-label);
+    color: var(--ink-3);
+}
+
+.landing-hint {
+    margin-left: auto;
+    font-size: var(--text-2xs);
+    font-family: var(--font-data);
+    color: var(--ink-3);
+}
+
+/* ── Workflow cards (ids/handlers unchanged) ── */
 .workflow-selector {
     display: flex;
-    gap: var(--space-2-5);
-    margin-bottom: var(--space-1);
+    gap: var(--space-4);
 }
 
 .workflow-card {
     flex: 1;
+    min-width: 0;
     display: flex;
-    align-items: center;
-    gap: var(--space-2-5);
-    padding: var(--space-3) var(--space-3-5);
+    align-items: flex-start;
+    gap: var(--space-3-5);
+    padding: var(--space-3-5) var(--space-4-5);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: var(--surface);
     cursor: pointer;
     font: inherit;
     color: inherit;
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+    text-align: left;
+    transition: border-color 0.15s, background 0.15s;
 }
 
 .workflow-card:hover {
@@ -4045,7 +3898,6 @@ button.result-card {
 .workflow-card.selected {
     border-color: var(--accent);
     background: var(--accent-tint);
-    box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .workflow-card.selected .workflow-card-icon {
@@ -4072,19 +3924,514 @@ button.result-card {
 .workflow-card-body {
     display: flex;
     flex-direction: column;
-    gap: var(--space-0-5);
+    gap: var(--space-1);
+    min-width: 0;
 }
 
 .workflow-card-title {
-    font-weight: var(--weight-semibold);
-    font-size: var(--text-md);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-head);
+    font-size: var(--text-lg);
     color: var(--ink);
 }
 
 .workflow-card-desc {
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    line-height: var(--leading-snug);
+}
+
+.workflow-card-needs {
+    font-size: var(--text-2xs);
+    font-family: var(--font-data);
+    color: var(--ink-3);
+    line-height: var(--leading-snug);
+}
+
+.workflow-card-needs b {
+    color: var(--ink-2);
+    font-weight: var(--weight-medium);
+}
+
+/* ── Base / project switch (the original radio pair, kept for app.js) ── */
+.landing-seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+.landing-seg-opt {
+    position: relative;
+    display: flex;
+    align-items: center;
+    padding: var(--space-1) var(--space-3);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
+    background: var(--surface);
+    cursor: pointer;
+}
+
+.landing-seg-opt + .landing-seg-opt {
+    border-left: 1px solid var(--line);
+}
+
+.landing-seg-opt:hover {
+    background: var(--ground);
+}
+
+.landing-seg-opt:has(input:checked) {
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+}
+
+/* The native radio stays focusable (arrow keys switch type); only its dot is hidden. */
+.landing-seg-opt input {
+    position: absolute;
+    opacity: 0;
+    inset: 0;
+    margin: 0;
+    cursor: pointer;
+}
+
+.landing-seg-opt:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+/* ── Checkpoint table ── */
+.ckpt-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+
+.ckpt-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-sm);
+}
+
+.ckpt-table th {
+    height: 30px;
+    padding: 0 var(--space-3);
+    text-align: left;
+    white-space: nowrap;
+    background: var(--ground);
+    border-bottom: 1px solid var(--line);
+    font-size: var(--text-2xs);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    font-weight: var(--weight-bold);
+}
+
+.ckpt-table td {
+    height: 36px;
+    padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--line);
+    color: var(--ink-2);
+    white-space: nowrap;
+}
+
+.ckpt-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.ckpt-table .c-sel {
+    width: 20px;
+    padding-right: 0;
+}
+
+.ckpt-table .c-num {
+    text-align: right;
+}
+
+.ckpt-table.is-lbdd th:nth-child(4),
+.ckpt-table.is-lbdd td.c-aff {
+    display: none;
+}
+
+.ckpt-table .c-name {
+    font-family: var(--font-data);
+    color: var(--ink);
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ckpt-table .c-data {
+    font-family: var(--font-data);
+    font-size: var(--text-xs);
+}
+
+.ckpt-row {
+    cursor: pointer;
+}
+
+.ckpt-row:hover {
+    background: var(--ground);
+}
+
+.ckpt-row.on {
+    background: var(--accent-tint);
+}
+
+.ckpt-row.on .c-name {
+    font-weight: var(--weight-medium);
+}
+
+.ckpt-row:has(input:focus-visible) {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+.ckpt-row input[type="radio"] {
+    accent-color: var(--accent);
+    margin: 0;
+    cursor: pointer;
+}
+
+.ckpt-group td {
+    height: 26px;
+    background: var(--ground);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+}
+
+.ckpt-empty td {
+    height: 56px;
+    text-align: center;
+    color: var(--ink-3);
+}
+
+.ckpt-badge {
+    display: inline-block;
+    padding: var(--space-0-5) var(--space-1-5);
+    border-radius: 3px;
+    font-family: var(--font-data);
+    font-size: var(--text-2xs);
+}
+
+.ckpt-badge.yes {
+    background: var(--success-tint);
+    color: var(--success);
+}
+
+.ckpt-badge.no {
+    background: var(--warning-tint);
+    color: var(--warning);
+}
+
+/* ── Detail strip under the table ── */
+.ckpt-detail {
+    display: flex;
+    gap: var(--space-5);
+    margin-top: var(--space-4);
+    padding: var(--space-3-5) var(--space-4);
+    background: var(--ground);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+}
+
+.ckpt-detail-blk {
+    min-width: 0;
+    flex: 1 1 0;
+}
+
+.ckpt-detail-blk:nth-child(-n+2) {
+    flex-grow: 1.5;
+}
+
+.ckpt-detail-blk h4 {
+    margin-bottom: var(--space-2);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-bold);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    font-stretch: var(--stretch-label);
+    color: var(--ink-3);
+}
+
+.ckpt-kv {
+    /* label/value pairs in two columns: halves the strip height so the table stays on screen */
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 var(--space-4);
+}
+
+.ckpt-kv-row {
+    display: flex;
+    gap: var(--space-2-5);
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    line-height: 1.7;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.ckpt-kv-row b {
+    font-family: var(--font-data);
+    font-weight: var(--weight-medium);
+    color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.ckpt-modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    line-height: 1.7;
+    white-space: nowrap;
+}
+
+.ckpt-notes {
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    line-height: var(--leading-snug);
+}
+
+/* ── Restore region ── */
+.landing-restore-inner {
+    padding: var(--space-5) var(--space-7) var(--space-6);
+}
+
+.landing-restore-desc {
     font-size: var(--text-sm);
     color: var(--ink-2);
-    line-height: var(--leading-tight);
+    line-height: var(--leading-snug);
+    margin-bottom: var(--space-4);
+}
+
+.landing-restore-dropzone {
+    position: relative;
+    border: 1px dashed var(--ink-3);
+    border-radius: var(--radius);
+    padding: var(--space-6) var(--space-4);
+    margin-bottom: var(--space-6);
+    background: var(--surface);
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1-5);
+    text-align: center;
+}
+
+.landing-restore-dropzone:hover,
+.landing-restore-dropzone.drag-over {
+    border-color: var(--accent);
+    background: var(--accent-tint);
+}
+
+.landing-restore-icon {
+    color: var(--ink-3);
+}
+
+.landing-restore-text {
+    font-size: var(--text-base);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+}
+
+.landing-restore-sub {
+    font-size: var(--text-xs);
+    color: var(--ink-3);
+}
+
+.landing-restore-inner code {
+    font-family: var(--font-data);
+    font-size: var(--text-xs);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    padding: var(--space-px) var(--space-1-5);
+    border-radius: 3px;
+}
+
+.landing-restore-file-input {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.landing-restore-list {
+    margin: 0 0 var(--space-5);
+    padding-left: var(--space-4-5);
+    font-size: var(--text-sm);
+    color: var(--ink-2);
+    line-height: 1.7;
+}
+
+.landing-restore-how {
+    font-size: var(--text-sm);
+    color: var(--ink-2);
+    line-height: var(--leading-snug);
+}
+
+/* ── Sticky launch bar ── */
+.landing-actionbar {
+    flex: 0 0 auto;
+    min-height: var(--bar-h);
+    display: flex;
+    align-items: center;
+    gap: var(--space-4-5);
+    padding: var(--space-2) var(--space-7);
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+}
+
+.landing-summary {
+    font-size: var(--text-sm);
+    color: var(--ink-2);
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.landing-summary b {
+    font-family: var(--font-data);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    color: var(--ink);
+}
+
+/* Inline choice-time warning: this is the point of the table (a no-affinity
+   checkpoint is otherwise only discovered after launching). */
+.landing-warn {
+    flex: 0 1 560px;
+    padding: var(--space-1-5) var(--space-3);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--warning);
+    border-radius: var(--radius);
+    background: var(--warning-tint);
+    color: var(--warning);
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+}
+
+.landing-status {
+    padding: var(--space-1-5) var(--space-3);
+    border-radius: var(--radius);
+    font-size: var(--text-sm);
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.landing-status.status-loading {
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+    border: 1px solid var(--line);
+}
+
+.landing-status.status-success {
+    background: var(--success-tint);
+    color: var(--success);
+    border: 1px solid var(--line);
+}
+
+.landing-status.status-error {
+    background: var(--danger-tint);
+    color: var(--danger);
+    border: 1px solid var(--line);
+}
+
+.landing-launch {
+    flex: 0 0 auto;
+    min-width: 140px;
+    padding: var(--space-2-5) var(--space-6);
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+}
+
+.landing-foot {
+    flex: 0 0 auto;
+    padding: var(--space-1-5) var(--space-7);
+    background: var(--ground);
+    border-top: 1px solid var(--line);
+}
+
+/* Kept: the in-app overlays reuse the section-title and footer-text styles. */
+.landing-section-title {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink);
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    margin-bottom: var(--space-3-5);
+}
+
+.landing-footer-text {
+    font-size: var(--text-xs);
+    color: var(--ink-2);
+    margin: 0;
+}
+
+.landing-footer-text code {
+    font-family: var(--font-data);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    padding: var(--space-px) var(--space-1-5);
+    border-radius: 3px;
+    font-size: var(--text-xs);
+}
+
+/* ── Narrow: stack the regions; the page scrolls and the launch bar sticks ── */
+@media (max-width: 1099px) {
+    .landing-page {
+        overflow-y: auto;
+    }
+
+    .landing-body {
+        flex-direction: column;
+        flex: 0 0 auto;
+    }
+
+    .landing-start {
+        overflow: visible;
+        border-right: none;
+        border-bottom: 1px solid var(--line);
+    }
+
+    .landing-restore {
+        flex: 0 0 auto;
+        overflow: visible;
+    }
+
+    .landing-actionbar {
+        position: sticky;
+        bottom: 0;
+        flex-wrap: wrap;
+    }
+
+    .workflow-selector,
+    .ckpt-detail {
+        flex-direction: column;
+    }
+
+    .landing-top .brand-full,
+    .landing-vrule,
+    .landing-tagline {
+        display: none;
+    }
+}
+
+@media (max-width: 1360px) and (min-width: 1100px) {
+    .landing-restore {
+        flex-basis: 360px;
+    }
 }
 
 /* ═══════════════════════════════════════════════════════════════
