@@ -1,0 +1,35 @@
+/* Reference copy of the token block + primitives used by the three mockups.
+   The mockups do NOT link this file — each one inlines its own <style> so it
+   opens from the filesystem with no server. This copy exists only so the
+   shared values can be diffed against flowr_vis/frontend/style.css :root. */
+
+:root {
+    --ground: #EEF1F4;
+    --surface: #FFFFFF;
+    --ink: #18212C;
+    --ink-2: #52606F;
+    --ink-3: #8592A1;
+    --line: #D5DBE3;
+    --accent: #2F45D3;
+    --accent-ink: #2335A8;
+    --accent-tint: #E9ECFC;
+    --danger: #C42B1C;
+    --danger-tint: #FBECEA;
+    --success: #1C6B5E;
+    --success-tint: #E6F0EE;
+    --warning: #7E6117;
+    --warning-tint: #F3EFE4;
+    --reference: #7E6117;
+    --selected: #7A3FA8;
+    --selected-tint: #F2EBF8;
+    --selected-viewer: #9B4DD8;
+    --kept-viewer: #166E80;
+    --radius: 5px;
+    --bar-h: 52px;
+    --font-ui: 'Archivo', system-ui, sans-serif;
+    --font-data: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+    --stretch-narrow: 88%;
+    --stretch-label: 92%;
+    --stretch-head: 105%;
+    --stretch-brand: 112%;
+}

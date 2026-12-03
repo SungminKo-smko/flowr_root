@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PRIISM layout mockup — landing page</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --ground:#EEF1F4; --surface:#FFFFFF; --ink:#18212C; --ink-2:#52606F; --ink-3:#8592A1;
+  --line:#D5DBE3; --accent:#2F45D3; --accent-ink:#2335A8; --accent-tint:#E9ECFC;
+  --danger:#C42B1C; --danger-tint:#FBECEA; --success:#1C6B5E; --success-tint:#E6F0EE;
+  --warning:#7E6117; --warning-tint:#F3EFE4; --reference:#7E6117;
+  --selected:#7A3FA8; --selected-tint:#F2EBF8;
+  --radius:5px; --bar-h:52px;
+  --font-ui:'Archivo','Apple SD Gothic Neo',system-ui,sans-serif;
+  --font-data:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{background:#DDE2E8; font-family:var(--font-ui); color:var(--ink); -webkit-font-smoothing:antialiased;}
+
+.doc{padding:40px 40px 80px; width:1680px;}
+.doc h1{font-size:26px; font-stretch:105%; font-weight:700; margin:0 0 6px; letter-spacing:-.01em;}
+.doc .sub{font-size:14px; color:var(--ink-2); margin:0 0 4px; max-width:120ch; line-height:1.55;}
+.doc .sub b{font-weight:600; color:var(--ink);}
+.shot{margin:34px 0 0;}
+.shot .cap{font-size:12px; font-family:var(--font-data); color:#5C6878; margin:0 0 8px;}
+.shot .cap em{font-style:normal; color:var(--accent-ink); font-weight:500;}
+.note{font-size:13px; color:#44505E; line-height:1.6; margin:10px 0 0; max-width:1600px;}
+.note b{color:var(--ink); font-weight:600;}
+.note code{font-family:var(--font-data); font-size:12px; background:#E5E9EE; padding:1px 4px; border-radius:3px;}
+
+.app{width:1600px; height:1000px; background:var(--surface); display:flex; flex-direction:column;
+     border:1px solid #C3CAD3; overflow:hidden; font-size:14px;}
+
+.topbar{height:52px; flex:0 0 52px; background:var(--surface); border-bottom:1px solid var(--line);
+        display:flex; align-items:center; padding:0 20px; gap:14px;}
+.brand{font-size:19px; font-weight:800; font-stretch:112%; letter-spacing:.01em;}
+.tag{font-size:12.5px; color:var(--ink-3); font-stretch:92%;}
+.vrule{width:1px; height:22px; background:var(--line);}
+.spacer{flex:1;}
+.gpu{display:flex; align-items:center; gap:7px; font-size:12px; font-family:var(--font-data); color:var(--ink-2);}
+.dot{width:7px; height:7px; border-radius:50%; background:var(--success);}
+.mono{font-family:var(--font-data); font-size:12px; color:var(--ink-2);}
+
+.body{flex:1; display:flex; min-height:0;}
+.left{flex:1; border-right:1px solid var(--line); display:flex; flex-direction:column; min-width:0;}
+.right{flex:0 0 620px; display:flex; flex-direction:column; min-height:0;}
+.panehead{height:52px; flex:0 0 52px; display:flex; align-items:center; gap:12px; padding:0 28px;
+          border-bottom:1px solid var(--line);}
+.panehead h2{margin:0; font-size:19px; font-weight:700; font-stretch:105%; letter-spacing:-.01em;}
+.panehead p{margin:0; font-size:13px; color:var(--ink-3);}
+.lnk{font-size:12.5px; color:var(--accent); font-weight:500;}
+.mini{font-size:11.5px; color:var(--ink-3); font-family:var(--font-data);}
+
+.sec{padding:22px 28px; border-bottom:1px solid var(--line);}
+.sec.grow{flex:1; min-height:0; display:flex; flex-direction:column; border-bottom:none; padding-bottom:0;}
+.sech{display:flex; align-items:baseline; gap:12px; margin:0 0 14px;}
+.sech h3{margin:0; font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase;
+         font-stretch:92%; color:var(--ink-3);}
+.sech .hint{margin-left:auto; font-size:11.5px; color:var(--ink-3); font-family:var(--font-data);}
+
+/* workflow cards */
+.wf{display:flex; gap:16px;}
+.wfc{flex:1; border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px;
+     display:flex; gap:16px; align-items:flex-start; background:var(--surface);}
+.wfc.on{border-color:var(--accent); background:var(--accent-tint);}
+.wfc .r{width:14px; height:14px; border-radius:50%; border:1px solid var(--ink-3); flex:0 0 14px; margin-top:3px;}
+.wfc.on .r{border:4px solid var(--accent); background:var(--surface);}
+.wfc h4{margin:0 0 5px; font-size:16px; font-weight:700; font-stretch:105%;}
+.wfc p{margin:0 0 9px; font-size:12.5px; color:var(--ink-2); line-height:1.45;}
+.wfc .needs{font-size:11.5px; font-family:var(--font-data); color:var(--ink-3);}
+.wfc .needs b{color:var(--ink-2); font-weight:500;}
+.wfc svg{flex:0 0 auto;}
+
+/* checkpoint table */
+.tbl{flex:0 0 auto; margin:0 -28px;}
+
+/* selected-checkpoint detail */
+.detail{flex:1; min-height:0; margin:0 -28px; padding:18px 28px 22px; background:#F9FAFB;
+        border-top:1px solid var(--line); display:flex; gap:34px;}
+.detail .blk{min-width:0;}
+.detail h5{margin:0 0 9px; font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase;
+           color:var(--ink-3); font-stretch:92%;}
+.detail .kv{display:flex; gap:10px; font-size:12.5px; color:var(--ink-2); line-height:1.75;}
+.detail .kv b{font-family:var(--font-data); font-size:12px; color:var(--ink); font-weight:500;}
+.detail .modes{display:grid; grid-template-columns:1fr 1fr; gap:1px 18px; font-size:12.5px; color:var(--ink-2);
+               line-height:1.75;}
+.detail .modes i{font-style:normal; color:var(--success); margin-right:6px; font-family:var(--font-data);}
+.detail .modes .no{color:var(--ink-3);}
+.detail .modes .no i{color:var(--ink-3);}
+.detail .warn{font-size:12.5px; color:var(--warning); line-height:1.55; max-width:40ch;}
+.tr{display:grid; grid-template-columns:20px 240px 78px 76px 128px 1fr 100px;
+    align-items:center; gap:14px; height:46px; padding:0 28px; border-bottom:1px solid #E7EBEF; font-size:13px;}
+.tr.head{height:30px; border-bottom:1px solid var(--line); background:#F7F9FA;
+         font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-3); font-weight:700;}
+.tr.on{background:var(--accent-tint);}
+.tr .r{width:13px; height:13px; border-radius:50%; border:1px solid var(--ink-3);}
+.tr.on .r{border:4px solid var(--accent); background:var(--surface);}
+.tr .nm{font-family:var(--font-data); font-size:13px; color:var(--ink);}
+.tr.on .nm{font-weight:500;}
+.tr .d{color:var(--ink-2); font-family:var(--font-data); font-size:12px;}
+.tr .path{color:var(--ink-3); font-family:var(--font-data); font-size:11.5px; overflow:hidden;
+          text-overflow:ellipsis; white-space:nowrap;}
+.badge{font-size:10.5px; font-family:var(--font-data); padding:2px 7px; border-radius:3px; display:inline-block;
+       background:var(--success-tint); color:var(--success);}
+.badge.n{background:#EBEEF2; color:var(--ink-3);}
+.badge.p{background:var(--selected-tint); color:var(--selected);}
+
+/* sessions */
+.sess{flex:1; min-height:0; overflow:hidden;}
+.sr{display:flex; align-items:center; gap:14px; padding:13px 28px; border-bottom:1px solid #E7EBEF;}
+.sr .ic{width:34px; height:34px; border-radius:var(--radius); background:#F2F5F7; border:1px solid var(--line);
+        display:flex; align-items:center; justify-content:center; flex:0 0 34px;}
+.sr .t{min-width:0; flex:1;}
+.sr .t b{display:block; font-size:13.5px; font-weight:600; font-stretch:92%;}
+.sr .t span{display:block; font-size:11.5px; color:var(--ink-3); font-family:var(--font-data); margin-top:2px;}
+.sr .n{text-align:right; font-family:var(--font-data); font-size:12px; color:var(--ink-2); line-height:1.5;}
+.sr .n i{display:block; font-style:normal; color:var(--ink-3); font-size:11px;}
+.sr .go{font-size:12.5px; color:var(--accent); font-weight:500;}
+
+.drop{margin:18px 28px 22px; border:1px dashed var(--line); border-radius:var(--radius); height:104px;
+      display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; background:#F9FAFB;}
+.drop b{font-size:13.5px; font-weight:600;}
+.drop span{font-size:12px; color:var(--ink-3);}
+
+.actionbar{height:52px; flex:0 0 52px; background:var(--surface); border-top:1px solid var(--line);
+           display:flex; align-items:center; padding:0 28px; gap:18px;}
+.status{font-size:13px; color:var(--ink-2);}
+.status b{color:var(--ink); font-weight:600; font-family:var(--font-data); font-size:12.5px;}
+.btn{height:34px; padding:0 22px; border-radius:var(--radius); display:flex; align-items:center;
+     font-size:13.5px; font-weight:600; font-stretch:92%;}
+.btn.pri{background:var(--accent); color:#fff;}
+.btn.sec{background:var(--surface); color:var(--ink); border:1px solid var(--line);}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<h1>Layout mockup — landing page</h1>
+<p class="sub"><b>The idea:</b> the landing page asks three questions (which workflow, which checkpoint, or resume
+something), and the old 520px column answered them in a vertical queue with the third one below the fold. Here the two
+branches sit side by side as full-height panes — <b>start</b> on the left, <b>resume</b> on the right — so "restore
+previous session" is never scrolled off, and the width freed up is spent on the thing the dropdown was hiding: what
+the available checkpoints actually are.</p>
+<p class="sub"><b>Target 1600×1000.</b> Below 1360 the resume pane narrows to 480 and the session rows drop their
+ligand counts. Below 1120 the panes stack with <i>Start a new run</i> first and the checkpoint table loses its path
+and date columns. The workflow cards go full width and stack below 760.</p>
+<p class="sub" style="color:var(--ink-3)">Example data; checkpoint names, session names and dates are invented for
+the mockup.</p>
+
+<div class="shot">
+<p class="cap"><em>L1</em> — Landing. Structure-based selected, one checkpoint highlighted, seven recent sessions.</p>
+<div class="app">
+
+  <div class="topbar">
+    <div class="brand">PRIISM</div>
+    <div class="tag">Predictive Research Intelligence Integrating Structure &amp; Morphology</div>
+    <div class="vrule"></div>
+    <div class="tag">Flow matching for structure-aware ligand generation</div>
+    <div class="spacer"></div>
+    <div class="mono">ckpts/sbdd · 5 checkpoints</div>
+    <div class="vrule"></div>
+    <div class="gpu"><span class="dot"></span>worker: 1 × A100 reachable</div>
+  </div>
+
+  <div class="body">
+
+    <!-- ── START ─────────────────────────────────────────────── -->
+    <div class="left">
+      <div class="panehead">
+        <h2>Start a new run</h2>
+        <div class="spacer"></div>
+        <p>Pick a workflow, then the checkpoint it will run on.</p>
+      </div>
+
+      <div class="sec">
+        <div class="sech"><h3>Workflow</h3>
+          <span class="hint">determines which controls the workbench shows</span></div>
+        <div class="wf">
+
+          <div class="wfc on">
+            <i class="r"></i>
+            <svg width="64" height="64" viewBox="0 0 64 64">
+              <path d="M10 18 C2 26 2 42 12 50 C22 58 44 58 52 48 C60 38 58 22 48 16 C38 10 18 10 10 18 Z"
+                    fill="#D9DEF8" stroke="#A8B2EE" stroke-width="1"/>
+              <g stroke="#8E9AE4" stroke-width="4" fill="none" stroke-linecap="round">
+                <path d="M16 24 q10 8 0 16 q-10 8 0 16"/><path d="M50 22 q-10 8 0 16 q10 8 0 16"/>
+              </g>
+              <g stroke="#2335A8" stroke-width="2.2" fill="none">
+                <path d="M26 30 l6 -4 l6 4 l0 8 l-6 4 l-6 -4 Z"/><path d="M38 30 l6 -4"/><path d="M26 38 l-6 4"/>
+              </g>
+              <circle cx="44" cy="26" r="2.6" fill="#2F45D3"/><circle cx="20" cy="42" r="2.6" fill="#2F45D3"/>
+            </svg>
+            <div>
+              <h4>Structure-based (SBDD)</h4>
+              <p>Generate ligands inside a protein pocket. The model sees the pocket and returns a pose plus a
+                predicted binding affinity for every molecule.</p>
+              <div class="needs"><b>needs</b> protein PDB/CIF + reference ligand, or a pre-cut pocket
+                &nbsp;·&nbsp; <b>gives</b> poses, pIC50/pKi/pKd/pEC50, PoseBusters</div>
+            </div>
+          </div>
+
+          <div class="wfc">
+            <i class="r"></i>
+            <svg width="64" height="64" viewBox="0 0 64 64">
+              <g stroke="#B4BEC9" stroke-width="2.2" fill="none">
+                <path d="M22 28 l7 -4 l7 4 l0 9 l-7 4 l-7 -4 Z"/>
+                <path d="M36 28 l7 -4 l7 4 l0 9 l-7 4 l-7 -4"/>
+                <path d="M22 37 l-7 4 l-7 -4 l0 -9 l7 -4"/>
+              </g>
+              <circle cx="43" cy="24" r="2.6" fill="#8592A1"/><circle cx="8" cy="28" r="2.6" fill="#8592A1"/>
+              <path d="M14 52 h36" stroke="#D5DBE3" stroke-width="1.5"/>
+              <path d="M18 56 l4 -8 l4 8 M30 56 l4 -8 l4 8 M42 56 l4 -8 l4 8" stroke="#C3CAD3"
+                    stroke-width="1.5" fill="none"/>
+            </svg>
+            <div>
+              <h4>Ligand-based (LBDD)</h4>
+              <p>Generate molecules from a reference ligand or from scratch, with no protein. Faster, and the only
+                option when there is no structure.</p>
+              <div class="needs"><b>needs</b> an SDF/MOL reference, or nothing at all
+                &nbsp;·&nbsp; <b>no</b> affinity prediction, no PoseBusters</div>
+            </div>
+          </div>
+
+        </div>
+      </div>
+
+      <div class="sec grow">
+        <div class="sech"><h3>Checkpoint</h3>
+          <span class="hint">read from ckpts/sbdd/ · base and project-specific together</span></div>
+        <div class="tbl">
+          <div class="tr head">
+            <span></span><span>File</span><span>d_model</span><span>Affinity</span><span>Trained on</span>
+            <span>Path</span><span>Modified</span>
+          </div>
+
+          <div class="tr on">
+            <i class="r"></i>
+            <span class="nm">flowr_root_v2.2.ckpt</span>
+            <span class="d">512</span>
+            <span><i class="badge">yes</i></span>
+            <span class="d">PLINDER + BindingNet</span>
+            <span class="path">ckpts/sbdd/</span>
+            <span class="d">2026-11-14</span>
+          </div>
+          <div class="tr">
+            <i class="r"></i>
+            <span class="nm">flowr_root_v2.1.ckpt</span>
+            <span class="d">512</span>
+            <span><i class="badge">yes</i></span>
+            <span class="d">PLINDER</span>
+            <span class="path">ckpts/sbdd/</span>
+            <span class="d">2026-08-02</span>
+          </div>
+          <div class="tr">
+            <i class="r"></i>
+            <span class="nm">flowr_root_base.ckpt</span>
+            <span class="d">384</span>
+            <span><i class="badge n">no</i></span>
+            <span class="d">CrossDocked2020</span>
+            <span class="path">ckpts/sbdd/</span>
+            <span class="d">2026-05-21</span>
+          </div>
+          <div class="tr">
+            <i class="r"></i>
+            <span class="nm">kras_g12c_lora_e40.ckpt</span>
+            <span class="d">512</span>
+            <span><i class="badge">yes</i></span>
+            <span class="d"><i class="badge p">LoRA on v2.2</i></span>
+            <span class="path">ckpts/sbdd/projects/kras/</span>
+            <span class="d">2026-11-28</span>
+          </div>
+          <div class="tr">
+            <i class="r"></i>
+            <span class="nm">cdk9_finetune_e12.ckpt</span>
+            <span class="d">512</span>
+            <span><i class="badge">yes</i></span>
+            <span class="d"><i class="badge p">full FT · v2.1</i></span>
+            <span class="path">ckpts/sbdd/projects/cdk9/</span>
+            <span class="d">2026-10-07</span>
+          </div>
+          <div class="tr" style="border-bottom:none">
+            <span></span>
+            <span class="path" style="grid-column:2 / -1">
+              Drop a <code style="font-family:var(--font-data)">.ckpt</code> here, or point the server at another
+              directory with <code style="font-family:var(--font-data)">FLOWR_CKPT_DIR</code>.</span>
+          </div>
+        </div>
+
+        <div class="detail">
+          <div class="blk" style="flex:0 0 288px">
+            <h5>flowr_root_v2.2 — architecture</h5>
+            <div class="kv">d_model <b>512</b></div>
+            <div class="kv">backbone <b>semla, cross-products on</b></div>
+            <div class="kv">trained at pocket <b>6.0 Å</b></div>
+            <div class="kv">affinity <b>pIC50 · pKi · pKd · pEC50</b></div>
+          </div>
+          <div class="blk" style="flex:0 0 330px">
+            <h5>Generation modes this checkpoint supports</h5>
+            <div class="modes">
+              <span><i>✓</i>De Novo</span><span><i>✓</i>Linker Inpainting</span>
+              <span><i>✓</i>Substructure Inpainting</span><span><i>✓</i>Core Growing</span>
+              <span><i>✓</i>Scaffold Hopping</span><span><i>✓</i>Fragment Growing</span>
+              <span><i>✓</i>Scaffold Elaboration</span>
+              <span class="no"><i>—</i>Interaction-conditional</span>
+            </div>
+          </div>
+          <div class="blk" style="flex:1">
+            <h5>Before you launch</h5>
+            <div class="warn">Pick <b style="font-family:var(--font-data)">flowr_root_base</b> instead and the
+              affinity column stays empty for the whole session — it has no affinity head, and the workbench
+              cannot add one after launch.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── RESUME ────────────────────────────────────────────── -->
+    <div class="right">
+      <div class="panehead">
+        <h2>Resume</h2>
+        <div class="spacer"></div>
+        <span class="lnk">Clear history</span>
+      </div>
+
+      <div class="sess">
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M5 8 l2.6 -1.5 L10.2 8 v3 l-2.6 1.5 L5 11 Z"/><path d="M10.2 8 l2.6 -1.5"/>
+              <path d="M5 11 l-2.4 1.4"/></g></svg>
+          </span>
+          <span class="t"><b>KRAS G12C — covalent series, round 3</b>
+            <span>7LRH chain A · scaffold hopping · flowr_root_v2.2</span></span>
+          <span class="n">300<i>ligands</i></span>
+          <span class="n">2 h ago<i>18.4 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M4 9 l2.6 -1.5 L9.2 9 v3 l-2.6 1.5 L4 12 Z"/><path d="M9.2 9 l2.6 -1.5 l2.6 1.5"/></g></svg>
+          </span>
+          <span class="t"><b>CDK9 fragment growing — ring A vectors</b>
+            <span>4BCF chain A · fragment growing · cdk9_finetune_e12</span></span>
+          <span class="n">150<i>ligands</i></span>
+          <span class="n">yesterday<i>9.1 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M5 7 l3 -1.6 L11 7 v3.4 l-3 1.6 L5 10.4 Z"/><path d="M11 7 l2.6 1.5 v3"/></g></svg>
+          </span>
+          <span class="t"><b>5YEA linker scan</b>
+            <span>5YEA chain A · linker inpainting · flowr_root_v2.2</span></span>
+          <span class="n">100<i>ligands</i></span>
+          <span class="n">2 days ago<i>6.3 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M4 8 l3 -1.7 L10 8 v3.4 l-3 1.7 L4 11.4 Z"/><path d="M10 8 l3 -1.7"/></g></svg>
+          </span>
+          <span class="t"><b>LBDD scratch pad — amide replacements</b>
+            <span>no protein · de novo + substructure · flowr_root_v2.1</span></span>
+          <span class="n">420<i>ligands</i></span>
+          <span class="n">5 days ago<i>21.7 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr" style="opacity:.6">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#8592A1" stroke-width="1.5" fill="none">
+              <path d="M5 8 l2.8 -1.6 L10.6 8 v3.2 l-2.8 1.6 L5 11.2 Z"/></g></svg>
+          </span>
+          <span class="t"><b>5YEA de novo baseline</b>
+            <span>5YEA chain A · de novo · flowr_root_base &middot; checkpoint no longer present</span></span>
+          <span class="n">100<i>ligands</i></span>
+          <span class="n">3 wk ago<i>5.8 MB</i></span>
+          <span class="go" style="color:var(--ink-3)">Open →</span>
+        </div>
+
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M5 8 l2.6 -1.5 L10.2 8 v3 l-2.6 1.5 L5 11 Z"/><path d="M10.2 8 l2.6 1.5"/></g></svg>
+          </span>
+          <span class="t"><b>KRAS G12C — covalent series, round 2</b>
+            <span>7LRH chain A · core growing · flowr_root_v2.2</span></span>
+          <span class="n">200<i>ligands</i></span>
+          <span class="n">3 wk ago<i>12.9 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr">
+          <span class="ic">
+            <svg width="18" height="18" viewBox="0 0 18 18"><g stroke="#52606F" stroke-width="1.5" fill="none">
+              <path d="M4 9 l3 -1.7 L10 9 v3.4 l-3 1.7 L4 12.4 Z"/><path d="M10 9 l3 -1.7 l2 1"/></g></svg>
+          </span>
+          <span class="t"><b>Pocket-only de novo — 1M17 ATP site</b>
+            <span>1M17 chain A · de novo, pocket only · flowr_root_v2.1</span></span>
+          <span class="n">100<i>ligands</i></span>
+          <span class="n">4 wk ago<i>5.1 MB</i></span>
+          <span class="go">Open →</span>
+        </div>
+
+        <div class="sr" style="padding-top:11px; padding-bottom:11px; border-bottom:none">
+          <span class="t" style="color:var(--ink-3); font-size:12.5px">7 of 12 saved sessions</span>
+          <span class="go">Show all →</span>
+        </div>
+      </div>
+
+      <div class="drop">
+        <svg width="22" height="22" viewBox="0 0 22 22"><g stroke="#8592A1" stroke-width="1.5" fill="none">
+          <path d="M4 14 v3 a1 1 0 0 0 1 1 h12 a1 1 0 0 0 1 -1 v-3"/><path d="M11 3 v10"/><path d="M7 7 l4 -4 l4 4"/></g></svg>
+        <b>Drop a session file to restore it</b>
+        <span>.priism.json from any machine · or <i class="lnk" style="font-style:normal">browse</i></span>
+      </div>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="status">Structure-based · <b>flowr_root_v2.2</b> · affinity head present · d_model 512</div>
+    <div class="vrule"></div>
+    <div class="status" style="color:var(--ink-3)">The workbench opens empty; load a protein and a reference ligand
+      there, or use pocket-only mode.</div>
+    <div class="spacer"></div>
+    <div class="btn sec">Open workbench without a model</div>
+    <div class="btn pri">Launch</div>
+  </div>
+</div>
+<p class="note"><b>What changed and why.</b> Three things. (1) The <i>Base model / Project-specific model</i> radio
+pair is gone: it was a taxonomy the user had to learn before they could pick, so the two kinds are one selectable
+table with a <code>Path</code> column and a tag that says <i>LoRA on v2.2</i> or <i>full FT on v2.1</i> — the fact the
+radio pair was standing in for. (2) The checkpoint dropdown becomes a table, because <code>d_model</code> and
+<i>affinity head present</i> are exactly the facts that decide whether a run can predict affinity at all, and today
+you find out after launching. (3) <i>Restore previous session</i> becomes a real recent-sessions list in its own
+pane, above the fold, with the file drop as a secondary route underneath — a stale session whose checkpoint has
+disappeared is dimmed rather than failing on open. The action bar carries the whole decision as a sentence, so the
+primary button is never ambiguous.</p>
+</div>
+
+</div>
+</body>
+</html>

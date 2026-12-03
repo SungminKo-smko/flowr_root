@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PRIISM layout mockup — horizontal control band</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --ground:#EEF1F4; --surface:#FFFFFF; --ink:#18212C; --ink-2:#52606F; --ink-3:#8592A1;
+  --line:#D5DBE3; --accent:#2F45D3; --accent-ink:#2335A8; --accent-tint:#E9ECFC;
+  --danger:#C42B1C; --danger-tint:#FBECEA; --success:#1C6B5E; --success-tint:#E6F0EE;
+  --warning:#7E6117; --warning-tint:#F3EFE4; --reference:#7E6117;
+  --selected:#7A3FA8; --selected-tint:#F2EBF8; --selected-viewer:#9B4DD8; --kept-viewer:#166E80;
+  --radius:5px; --bar-h:52px;
+  --font-ui:'Archivo','Apple SD Gothic Neo',system-ui,sans-serif;
+  --font-data:'IBM Plex Mono',ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;}
+body{background:#DDE2E8; font-family:var(--font-ui); color:var(--ink); -webkit-font-smoothing:antialiased;}
+
+/* mockup page chrome */
+.doc{padding:40px 40px 80px; width:1680px;}
+.doc h1{font-size:26px; font-stretch:105%; font-weight:700; margin:0 0 6px; letter-spacing:-.01em;}
+.doc .sub{font-size:14px; color:var(--ink-2); margin:0 0 4px; max-width:120ch; line-height:1.55;}
+.doc .sub b{font-weight:600; color:var(--ink);}
+.shot{margin:34px 0 0;}
+.shot .cap{font-size:12px; font-family:var(--font-data); color:#5C6878; margin:0 0 8px; letter-spacing:.02em;}
+.shot .cap em{font-style:normal; color:var(--accent-ink); font-weight:500;}
+.note{font-size:13px; color:#44505E; line-height:1.6; margin:10px 0 0; max-width:1600px;}
+.note b{color:var(--ink); font-weight:600;}
+.note code{font-family:var(--font-data); font-size:12px; background:#E5E9EE; padding:1px 4px; border-radius:3px;}
+
+/* app frame */
+.app{width:1600px; height:1000px; background:var(--ground); display:flex; flex-direction:column;
+     border:1px solid #C3CAD3; overflow:hidden; position:relative; font-size:14px;}
+
+.topbar{height:52px; flex:0 0 52px; background:var(--surface); border-bottom:1px solid var(--line);
+        display:flex; align-items:center; padding:0 20px; gap:16px;}
+.brand{font-size:19px; font-weight:800; font-stretch:112%; letter-spacing:.01em;}
+.vrule{width:1px; height:22px; background:var(--line);}
+.ctxt{font-size:14px; font-weight:500; font-stretch:92%; color:var(--ink-2);}
+.ctxt b{color:var(--ink); font-weight:600; font-family:var(--font-data); font-size:13px;}
+.spacer{flex:1;}
+.tbtn{height:30px; padding:0 12px; display:flex; align-items:center; font-size:13px; color:var(--ink-2);
+      border:1px solid var(--line); border-radius:var(--radius); background:var(--surface);}
+.gpu{display:flex; align-items:center; gap:7px; font-size:12px; font-family:var(--font-data); color:var(--ink-2);}
+.dot{width:7px; height:7px; border-radius:50%; background:var(--success);}
+.runchip{display:flex; align-items:center; gap:8px; height:30px; padding:0 11px; border:1px solid var(--line);
+         border-radius:var(--radius); font-size:12px; font-family:var(--font-data); color:var(--ink-2);}
+
+/* ── the control band ─────────────────────────────────────────────── */
+.band{flex:0 0 240px; height:240px; background:var(--surface); border-bottom:1px solid var(--line);
+      display:flex; position:relative;}
+.col{padding:12px 16px 10px; border-right:1px solid var(--line); display:flex; flex-direction:column; min-width:0;}
+.col:last-child{border-right:none;}
+.col > h3{margin:0 0 10px; font-size:11px; font-weight:700; letter-spacing:.09em; text-transform:uppercase;
+          font-stretch:92%; color:var(--ink-3); display:flex; align-items:baseline; gap:8px;}
+.col > h3 .hint{margin-left:auto; letter-spacing:.02em; text-transform:none; font-weight:400;
+                font-size:11px; font-family:var(--font-data); color:var(--ink-3);}
+.c-input{flex:0 0 300px;}
+.c-mode{flex:0 0 440px;}
+.c-set{flex:0 0 390px;}
+.c-filt{flex:1;}
+
+.filechip{display:flex; align-items:center; gap:9px; height:36px; border:1px solid var(--line);
+          border-radius:var(--radius); padding:0 9px; background:var(--surface); margin-bottom:7px;}
+.filechip .ic{width:21px; height:21px; border-radius:3px; display:flex; align-items:center; justify-content:center;
+              font-size:8.5px; font-weight:700; font-family:var(--font-data);}
+.filechip .nm{font-family:var(--font-data); font-size:11.5px; line-height:1.3; min-width:0;}
+.filechip .nm i{display:block; font-style:normal; color:var(--ink-3); font-size:10.5px;}
+.filechip .x{margin-left:auto; color:var(--ink-3); font-size:13px;}
+.kv{display:flex; font-size:11.5px; color:var(--ink-2); height:21px; align-items:center;}
+.kv b{margin-left:auto; font-family:var(--font-data); font-size:11.5px; color:var(--ink); font-weight:500;}
+.badge{font-size:10.5px; font-family:var(--font-data); padding:1px 6px; border-radius:3px;
+       background:var(--success-tint); color:var(--success);}
+.badge.g{background:#EBEEF2; color:var(--ink-2);}
+
+/* mode column: list + fixed slot */
+.modewrap{display:flex; gap:14px; flex:1; min-height:0;}
+.modelist{flex:0 0 186px; display:flex; flex-direction:column;}
+.m{display:flex; align-items:center; gap:7px; height:25px; font-size:12.5px; color:var(--ink-2);}
+.m .r{width:12px; height:12px; border-radius:50%; border:1px solid var(--ink-3); flex:0 0 12px;}
+.m.on{color:var(--ink); font-weight:600;}
+.m.on .r{border:4px solid var(--accent); background:var(--surface);}
+.slot{flex:1; min-width:0; border-left:1px dashed var(--line); padding-left:14px;
+      display:flex; flex-direction:column; gap:8px;}
+.slot .slab{font-size:10.5px; color:var(--ink-3); font-stretch:92%; letter-spacing:.05em;
+            text-transform:uppercase; font-weight:700;}
+.slotnote{font-size:11.5px; color:var(--ink-3); line-height:1.45; margin-top:auto;}
+
+/* fields */
+.row{display:flex; gap:10px;}
+.f{flex:1; min-width:0;}
+.f > label{display:block; font-size:11px; color:var(--ink-2); font-stretch:92%; margin:0 0 3px; white-space:nowrap;}
+.inp{height:28px; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface);
+     display:flex; align-items:center; padding:0 8px; font-family:var(--font-data); font-size:12.5px; color:var(--ink);}
+.inp.sel::after{content:'▾'; margin-left:auto; color:var(--ink-3); font-size:10px;}
+.inp .u{margin-left:auto; color:var(--ink-3); font-size:10.5px;}
+
+.cb{display:flex; align-items:center; gap:7px; font-size:12px; color:var(--ink-2); height:24px;}
+.box{width:13px; height:13px; border:1px solid var(--ink-3); border-radius:3px; flex:0 0 13px;
+     display:flex; align-items:center; justify-content:center;}
+.box.on{background:var(--accent); border-color:var(--accent); color:#fff; font-size:9px; line-height:1;}
+.cb.on{color:var(--ink);}
+.fgrid{display:grid; grid-template-columns:1fr 1fr; gap:0 16px;}
+.frow2{display:flex; align-items:center; gap:8px; height:24px; font-size:12px;}
+.pill{margin-left:auto; font-family:var(--font-data); font-size:10.5px; color:var(--accent);
+      background:var(--accent-tint); border-radius:3px; padding:1px 6px;}
+.pill.g{color:var(--ink-2); background:#EBEEF2;}
+.atomrow{display:flex; flex-wrap:wrap; gap:3px;}
+.atom{font-family:var(--font-data); font-size:10.5px; padding:1px 5px; border-radius:3px;
+      background:var(--selected-tint); color:var(--selected); border:1px solid #DFCDEC;}
+.atom.kept{background:#E4F0F2; color:var(--kept-viewer); border-color:#C6DEE2;}
+
+/* ── main region ──────────────────────────────────────────────────── */
+.main{flex:1; display:flex; min-height:0; background:var(--surface);}
+.stage{flex:1; display:flex; flex-direction:column; min-width:0; border-right:1px solid var(--line);}
+.stagehead{height:40px; flex:0 0 40px; display:flex; align-items:center; gap:20px; padding:0 18px;
+           border-bottom:1px solid var(--line);}
+.tog{font-size:13px; color:var(--ink-2); padding:2px 0; border-bottom:2px solid transparent; white-space:nowrap;}
+.tog.on{color:var(--ink); font-weight:600; border-bottom-color:var(--accent);}
+.mini{font-size:11.5px; color:var(--ink-3); font-family:var(--font-data);}
+.lnk{font-size:12.5px; color:var(--accent); font-weight:500;}
+.canvas{flex:1; background:var(--ground); position:relative; min-height:0; overflow:hidden;}
+.legend{position:absolute; left:16px; bottom:14px; display:flex; gap:16px; font-size:12px; color:var(--ink-2);
+        background:rgba(255,255,255,.9); border:1px solid var(--line); border-radius:var(--radius); padding:7px 12px;}
+.legend span{display:flex; align-items:center; gap:6px;}
+.sw{width:9px; height:9px; border-radius:50%;}
+.vchip{position:absolute; right:16px; top:14px; font-family:var(--font-data); font-size:11.5px;
+       color:var(--ink-2); background:rgba(255,255,255,.92); border:1px solid var(--line);
+       border-radius:var(--radius); padding:6px 10px; line-height:1.6; text-align:right;}
+
+.results{flex:0 0 620px; display:flex; flex-direction:column; min-height:0;}
+.reshead{height:40px; flex:0 0 40px; display:flex; align-items:center; gap:12px; padding:0 14px;
+         border-bottom:1px solid var(--line);}
+.reshead h2{margin:0; font-size:15px; font-weight:700; font-stretch:105%;}
+.grid{flex:1; min-height:0; overflow:hidden; padding:12px 14px;
+      display:grid; grid-template-columns:repeat(3,1fr); gap:10px; align-content:start;}
+.card{border:1px solid var(--line); border-radius:var(--radius); background:var(--surface);
+      display:flex; flex-direction:column; overflow:hidden;}
+.card.on{border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent);}
+.card .thumb{height:80px; background:#F7F9FA; border-bottom:1px solid #E7EBEF; position:relative;}
+.card .thumb .rank{position:absolute; left:6px; top:5px; font-family:var(--font-data); font-size:10px; color:var(--ink-3);}
+.card .thumb .pb{position:absolute; right:6px; top:5px; font-size:9.5px; font-family:var(--font-data);
+                 padding:1px 4px; border-radius:3px;}
+.card .meta{padding:7px 8px 8px;}
+.card .aff{display:flex; align-items:baseline; gap:5px; margin-bottom:5px;}
+.card .aff b{font-family:var(--font-data); font-size:15px; font-weight:500; letter-spacing:-.02em;}
+.card .aff span{font-size:10px; color:var(--ink-3); font-family:var(--font-data);}
+.card .props{display:grid; grid-template-columns:1fr 1fr; gap:0 7px; font-size:10px;
+             font-family:var(--font-data); color:var(--ink-3); line-height:1.5;}
+.card .props em{font-style:normal; color:var(--ink-2); float:right;}
+.refcard{border-left:3px solid var(--reference);}
+
+/* action bar */
+.actionbar{height:52px; flex:0 0 52px; background:var(--surface); border-top:1px solid var(--line);
+           display:flex; align-items:center; padding:0 18px; gap:16px;}
+.inlineparam{display:flex; align-items:center; gap:9px; font-size:13px; color:var(--ink-2);}
+.inlineparam .inp{width:74px; height:30px;}
+.status{font-size:13px; color:var(--ink-2);}
+.status b{color:var(--ink); font-weight:600;}
+.btn{height:34px; padding:0 20px; border-radius:var(--radius); display:flex; align-items:center;
+     font-size:13.5px; font-weight:600; font-stretch:92%;}
+.btn.pri{background:var(--accent); color:#fff;}
+.btn.sec{background:var(--surface); color:var(--ink); border:1px solid var(--line);}
+
+/* ── property popover ─────────────────────────────────────────────── */
+.pop{position:absolute; top:240px; right:0; width:620px; background:var(--surface);
+     border-left:1px solid var(--line); border-bottom:1px solid var(--line); z-index:5;}
+.pophead{height:40px; display:flex; align-items:center; gap:12px; padding:0 14px; border-bottom:1px solid var(--line);}
+.pophead h2{margin:0; font-size:14.5px; font-weight:700; font-stretch:105%;}
+.popgrid{display:grid; grid-template-columns:1fr 1fr; }
+.popgrid > div{border-right:1px solid var(--line);}
+.popgrid > div:last-child{border-right:none;}
+.pr{display:grid; grid-template-columns:17px 1fr 52px 52px; align-items:center; gap:7px;
+    height:30px; padding:0 12px; border-bottom:1px solid #E7EBEF; font-size:11.5px;}
+.pr.head{height:25px; font-size:10px; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-3);
+         font-weight:700; background:#F7F9FA;}
+.pr .nm{color:var(--ink-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+.pr.on .nm{color:var(--ink); font-weight:600;}
+.pr .num{font-family:var(--font-data); font-size:11px; height:22px; border:1px solid var(--line);
+         border-radius:3px; display:flex; align-items:center; padding:0 6px;}
+.pr.off .num{color:#B6BEC8; background:#F7F9FA;}
+.popfoot{height:42px; display:flex; align-items:center; gap:12px; padding:0 14px; border-top:1px solid var(--line);
+         font-size:12px; color:var(--ink-2);}
+</style>
+</head>
+<body>
+<div class="doc">
+
+<h1>Layout mockup B — horizontal control band</h1>
+<p class="sub"><b>The idea:</b> keep one screen and turn the controls sideways. All six control groups live in a single
+full-bleed band 240px tall, split into four hairline-separated columns with multi-column field rows inside. Nothing is
+hidden behind a state change, so you can retune a slider and re-generate while still looking at the last run's output.
+The big canvas below is a tabbed stage shared by the 3D complex and the four analysis plots; the results grid holds the
+right 620px permanently.</p>
+<p class="sub"><b>Target 1600×1000.</b> Below 1440 the Settings column drops from three field columns to two and the
+band grows to 280px, eating the canvas. Below 1200 the band wraps to two rows of two columns (360px tall) and the
+results grid goes to two cards across. Below 1000 the band becomes four collapsible rows stacked above the canvas —
+the point at which this approach stops working and A's state switch would have been the better bet.</p>
+<p class="sub" style="color:var(--ink-3)">Example session data throughout; PDB id, file names, affinities and property
+values are invented for the mockup.</p>
+
+<!-- ══════════════════════════════════════ SCREEN B1 ══════════════════════════════════════ -->
+<div class="shot">
+<p class="cap"><em>B1</em> — Run 1 finished; the band stays live and is already set up for run 2 (Core Growing).
+Property-range popover open.</p>
+<div class="app">
+
+  <div class="topbar">
+    <div class="brand">PRIISM</div>
+    <div class="vrule"></div>
+    <div class="ctxt">Structure-based &middot; <b>5YEA</b> chain A &middot; pocket 6.0 Å, 61 residues</div>
+    <div class="spacer"></div>
+    <div class="runchip">run 1 · 100 kept · 2 m 41 s</div>
+    <div class="tbtn">Save session</div>
+    <div class="tbtn">Export SDF</div>
+    <div class="tbtn">Reset</div>
+    <div class="gpu"><span class="dot"></span>1 × A100 idle</div>
+  </div>
+
+  <!-- ░░ control band ░░ -->
+  <div class="band">
+
+    <div class="col c-input">
+      <h3>Input &amp; model</h3>
+      <div class="filechip">
+        <span class="ic" style="background:var(--accent-tint); color:var(--accent-ink)">PDB</span>
+        <span class="nm">5YEA_protein.pdb<i>chain A · 312 residues</i></span><span class="x">×</span></div>
+      <div class="filechip">
+        <span class="ic" style="background:var(--warning-tint); color:var(--reference)">SDF</span>
+        <span class="nm">8PR_ref.sdf<i>reference · 28 heavy atoms</i></span><span class="x">×</span></div>
+      <div class="kv">Pocket cutoff <b>6.0 Å → 61 res</b></div>
+      <div class="kv">Workflow <b>SBDD</b></div>
+      <div style="margin-top:auto; padding-top:8px; border-top:1px solid var(--line)">
+        <div class="kv" style="height:20px">Checkpoint <b>flowr_root_v2.2</b></div>
+        <div style="display:flex; gap:6px; margin-top:5px">
+          <span class="badge">affinity head</span><span class="badge g">d_model 512</span>
+          <span class="lnk" style="margin-left:auto">Change</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col c-mode">
+      <h3>Generation mode <span class="hint">run 2</span></h3>
+      <div class="modewrap">
+        <div class="modelist">
+          <div class="m"><i class="r"></i>De Novo</div>
+          <div class="m"><i class="r"></i>Substructure Inpainting</div>
+          <div class="m"><i class="r"></i>Scaffold Hopping</div>
+          <div class="m"><i class="r"></i>Scaffold Elaboration</div>
+          <div class="m"><i class="r"></i>Linker Inpainting</div>
+          <div class="m on"><i class="r"></i>Core Growing</div>
+          <div class="m"><i class="r"></i>Fragment Growing</div>
+        </div>
+        <div class="slot">
+          <div class="slab">Core growing</div>
+          <div class="f"><label>Ring system</label><div class="inp sel">0 — bicyclic (10)</div></div>
+          <div class="row">
+            <div class="f"><div class="cb on"><i class="box on">✓</i>Anisotropic prior</div></div>
+          </div>
+          <div class="row" style="margin-top:-4px">
+            <div class="f"><div class="cb on"><i class="box on">✓</i>Ref-ligand CoM prior</div></div>
+          </div>
+          <div class="slotnote">Core auto-detected; 10 atoms kept, 18 regenerated.
+            <span class="lnk">Override by selecting atoms →</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col c-set">
+      <h3>Generation settings <span class="hint">seed 42</span></h3>
+      <div class="row" style="margin-bottom:8px">
+        <div class="f"><label>Samples</label><div class="inp">100</div></div>
+        <div class="f"><label>Batch size</label><div class="inp">25</div></div>
+        <div class="f"><label>Steps</label><div class="inp">100</div></div>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <div class="f"><label>Pocket cutoff</label><div class="inp">6.0<span class="u">Å</span></div></div>
+        <div class="f"><label>Random seed</label><div class="inp">42</div></div>
+        <div class="f"><label>Noise scale</label><div class="inp">0.10</div></div>
+      </div>
+      <div class="cb on"><i class="box on">✓</i>Add coordinate noise to the ODE step</div>
+      <div class="cb"><i class="box"></i>Sample molecule sizes ±10%</div>
+      <div style="margin-top:auto; padding-top:7px; border-top:1px solid var(--line)">
+        <div class="kv" style="color:var(--ink-3)">Atom selection
+          <b style="color:var(--selected)">10 kept</b></div>
+        <div class="atomrow" style="margin-top:4px">
+          <span class="atom kept">C1</span><span class="atom kept">C2</span><span class="atom kept">N3</span>
+          <span class="atom kept">C4</span><span class="atom kept">C5</span><span class="atom kept">C6</span>
+          <span class="atom kept">N7</span><span class="atom kept">C8</span><span class="atom kept">C9</span>
+          <span class="atom kept">C10</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="col c-filt">
+      <h3>Filtering &amp; post-processing <span class="hint">applied in this order</span></h3>
+      <div class="fgrid">
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Valid &amp; unique</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Optimize ligands (full)</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Substructure retained</div></div>
+        <div class="frow2"><div class="cb"><i class="box"></i>Optimize ligand Hs only</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Property ranges</div>
+          <span class="pill">6 of 19 ▾</span></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Calculate PB validity</div></div>
+        <div class="frow2"><div class="cb"><i class="box"></i>ADMET model filter</div>
+          <span class="pill g">no model ▾</span></div>
+        <div class="frow2"><div class="cb"><i class="box"></i>Filter PB-valid only</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Diversity</div>
+          <div class="inp" style="width:54px; height:22px; margin-left:auto">0.80</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Calculate strain energies</div></div>
+      </div>
+      <div style="margin-top:auto; padding-top:7px; border-top:1px solid var(--line);
+                  font-size:11.5px; color:var(--warning); line-height:1.45">
+        Run 1: the diversity filter at 0.80 discarded 188 of 412 sampled molecules —
+        the loop ran 7 extra batches to reach 100.
+      </div>
+    </div>
+
+    <!-- property popover, anchored under the Filters column -->
+    <div class="pop">
+      <div class="pophead">
+        <h2>Property ranges</h2>
+        <span class="mini">defaults: reference ligand ±20%</span>
+        <span class="spacer"></span>
+        <span class="lnk">Reset</span><span class="lnk" style="color:var(--ink-2)">Close ×</span>
+      </div>
+      <div class="popgrid">
+        <div>
+          <div class="pr head"><span></span><span>Descriptor</span><span>Min</span><span>Max</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">Mol. Weight</span><span class="num">322</span><span class="num">482</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">LogP</span><span class="num">1.4</span><span class="num">4.6</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">TPSA</span><span class="num">58</span><span class="num">108</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Frac. CSP3</span><span class="num">0.18</span><span class="num">0.52</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">H Acceptors</span><span class="num">3</span><span class="num">8</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">H Donors</span><span class="num">0</span><span class="num">3</span></div>
+          <div class="pr on"><i class="box on">✓</i><span class="nm">Rot. Bonds</span><span class="num">2</span><span class="num">7</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Heavy Atoms</span><span class="num">22</span><span class="num">34</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Ring Count</span><span class="num">2</span><span class="num">5</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Arom. Rings</span><span class="num">1</span><span class="num">4</span></div>
+        </div>
+        <div>
+          <div class="pr head"><span></span><span>Descriptor</span><span>Min</span><span>Max</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Chiral Ctrs</span><span class="num">0</span><span class="num">2</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Heteroatoms</span><span class="num">4</span><span class="num">9</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Aliph. Rings</span><span class="num">0</span><span class="num">3</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Arom. Carbo.</span><span class="num">0</span><span class="num">3</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Arom. Hetero.</span><span class="num">0</span><span class="num">3</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Sat. Carbo.</span><span class="num">0</span><span class="num">2</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Sat. Hetero.</span><span class="num">0</span><span class="num">2</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Aliph. Carbo.</span><span class="num">0</span><span class="num">2</span></div>
+          <div class="pr off"><i class="box"></i><span class="nm">Aliph. Hetero.</span><span class="num">0</span><span class="num">3</span></div>
+          <div class="pr" style="border-bottom:none; color:var(--ink-3); grid-template-columns:1fr">
+            <span style="font-size:11px">19 RDKit descriptors · 6 constrained</span></div>
+        </div>
+      </div>
+      <div class="popfoot">
+        <span>Run 1 pass rate under these ranges: <b style="font-family:var(--font-data)">74%</b></span>
+        <span class="spacer"></span>
+        <span class="lnk">Set all from reference ±20%</span>
+        <span class="lnk">Clear all</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ░░ main region ░░ -->
+  <div class="main">
+    <div class="stage">
+      <div class="stagehead">
+        <div class="tog on">3D complex</div>
+        <div class="tog">Chemical space</div>
+        <div class="tog">Property space</div>
+        <div class="tog">Affinity</div>
+        <div class="tog">2D contacts</div>
+        <div class="vrule"></div>
+        <div class="tog">Complex</div><div class="tog" style="color:var(--ink-3)">Surface</div>
+        <div class="tog" style="color:var(--ink-3)">Interactions</div>
+        <div class="spacer"></div>
+        <div class="mini">L-07 + 8PR reference</div>
+        <div class="lnk">Focus</div><div class="lnk">Reset view</div>
+      </div>
+      <div class="canvas">
+        <svg width="980" height="616" viewBox="0 0 980 616" style="display:block">
+          <path d="M300 110 C200 180 200 400 310 500 C420 600 660 600 750 495 C840 390 820 170 700 108 C580 46 400 46 300 110 Z"
+                fill="#E3E8ED" stroke="#CFD6DE" stroke-width="1"/>
+          <g stroke="#B4BEC9" stroke-width="7" fill="none" stroke-linecap="round">
+            <path d="M352 160 q22 26 0 52 q-22 26 0 52 q22 26 0 52 q-22 26 0 52"/>
+            <path d="M690 155 q-22 26 0 52 q22 26 0 52 q-22 26 0 52 q22 26 0 52"/>
+            <path d="M410 486 q60 40 130 34 q70 -6 120 -44"/>
+          </g>
+          <g stroke="#C7D0D9" stroke-width="5" fill="none" stroke-linecap="round">
+            <path d="M382 136 q80 -36 170 -22"/><path d="M612 128 q70 10 110 44"/>
+            <path d="M318 348 q-30 60 10 112"/><path d="M752 338 q28 58 -8 110"/>
+          </g>
+          <g stroke="#9AA6B3" stroke-width="2.4" fill="none">
+            <path d="M430 250 l26 -16 l24 14"/><path d="M612 232 l24 -18 l26 12"/>
+            <path d="M424 424 l28 14 l22 -14"/><path d="M618 432 l24 16 l26 -12"/>
+          </g>
+          <g font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#7E8A97">
+            <text x="404" y="238">TYR 88</text><text x="652" y="222">PHE 142</text>
+            <text x="398" y="452">ASP 214</text><text x="658" y="460">LYS 61</text>
+          </g>
+          <!-- reference, bronze thin -->
+          <g stroke="#7E6117" stroke-width="2" fill="none" opacity=".45">
+            <path d="M452 324 l34 -20 l34 20 l0 40 l-34 20 l-34 -20 Z"/>
+            <path d="M520 324 l34 -20 l34 20 l0 40 l-34 20 l-34 -20"/>
+            <path d="M452 324 l-34 -20 l-34 20 l0 40 l34 20"/>
+          </g>
+          <!-- kept core (teal) + grown region (ink) -->
+          <g stroke-width="3.4" fill="none">
+            <g stroke="#166E80">
+              <path d="M452 320 l36 -22 l36 22 l0 42 l-36 22 l-36 -22 Z"/>
+              <path d="M524 320 l36 -22 l36 22 l0 42 l-36 22 l-36 -22"/>
+            </g>
+            <g stroke="#18212C">
+              <path d="M596 320 l38 -24 l40 20"/><path d="M674 316 l4 46 l-40 24"/>
+              <path d="M638 386 l-42 -24"/><path d="M674 316 l40 -22"/>
+              <path d="M452 320 l-38 -22 l-40 22 l0 42 l40 22 l38 -22"/>
+              <path d="M374 384 l-38 22"/><path d="M414 298 l-4 -44"/>
+            </g>
+          </g>
+          <g>
+            <circle cx="560" cy="298" r="6.5" fill="#1C6B5E"/><circle cx="714" cy="294" r="6.5" fill="#C42B1C"/>
+            <circle cx="336" cy="406" r="6.5" fill="#1C6B5E"/><circle cx="410" cy="254" r="6.5" fill="#C42B1C"/>
+          </g>
+          <g font-family="IBM Plex Mono, monospace" font-size="10" fill="#54606E">
+            <text x="552" y="286">N</text><text x="710" y="282">O</text><text x="326" y="396">N</text><text x="404" y="244">O</text>
+          </g>
+          <g stroke="#8592A1" stroke-width="1.4" stroke-dasharray="4 4">
+            <path d="M560 298 L544 196"/><path d="M714 294 L664 232"/><path d="M410 254 L456 234"/>
+            <path d="M336 406 L424 424"/>
+          </g>
+        </svg>
+        <div class="vchip">L-07 &middot; pIC50 8.41 &middot; PB pass<br>4 H-bonds · strain 6.2 kcal/mol</div>
+        <div class="legend">
+          <span><i class="sw" style="background:#18212C"></i>L-07 generated</span>
+          <span><i class="sw" style="background:#166E80"></i>core kept fixed</span>
+          <span><i class="sw" style="background:#7E6117"></i>8PR reference</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="results">
+      <div class="reshead">
+        <h2>Ligands</h2><span class="mini">100</span>
+        <span class="spacer"></span>
+        <div class="inp sel" style="width:108px; height:26px">pIC50 ↓</div>
+        <div class="inp sel" style="width:96px; height:26px">PB pass</div>
+        <span class="lnk">Compare 8</span>
+      </div>
+      <div class="grid">
+
+        <div class="card refcard">
+          <div class="thumb"><span class="rank">REF</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#7E6117" stroke-width="2" fill="none">
+              <path d="M62 40 l15 -9 l15 9 l0 18 l-15 9 l-15 -9 Z"/><path d="M92 40 l15 -9 l15 9 l0 18"/>
+              <path d="M62 40 l-15 -9 l-15 9 l0 18 l15 9"/><path d="M122 58 l15 -9"/></g>
+              <circle cx="107" cy="31" r="3.2" fill="#1C6B5E"/><circle cx="137" cy="49" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b style="color:var(--reference)">7.60</b><span>exp.</span></div>
+            <div class="props"><span>MW<em>377</em></span><span>LogP<em>3.1</em></span>
+              <span>TPSA<em>78</em></span><span>QED<em>.68</em></span></div></div>
+        </div>
+
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-07</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M58 38 l16 -10 l16 10 l0 20 l-16 10 l-16 -10 Z"/><path d="M90 38 l16 -10 l18 10 l0 20 l-18 10"/>
+              <path d="M58 38 l-16 -10 l-16 12"/><path d="M124 38 l18 -8"/></g>
+              <circle cx="106" cy="28" r="3.2" fill="#1C6B5E"/><circle cx="142" cy="30" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>8.41</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>402</em></span><span>LogP<em>3.4</em></span>
+              <span>TPSA<em>84</em></span><span>QED<em>.71</em></span>
+              <span>SA<em>2.8</em></span><span>str<em>6.2</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-23</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M64 40 l14 -11 l18 9 l2 20 l-16 11 l-18 -9 Z"/><path d="M98 38 l18 -10 l16 10 l0 20 l-16 10"/>
+              <path d="M64 40 l-18 -9 l-14 11"/></g>
+              <circle cx="116" cy="28" r="3.2" fill="#1C6B5E"/><circle cx="132" cy="68" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>8.17</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>388</em></span><span>LogP<em>2.9</em></span>
+              <span>TPSA<em>91</em></span><span>QED<em>.74</em></span>
+              <span>SA<em>2.4</em></span><span>str<em>4.8</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-41</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M60 34 l16 -9 l16 9 l0 22 l-16 9 l-16 -9 Z"/><path d="M92 34 l20 -7 l14 12 l-4 24 l-20 5"/>
+              <path d="M60 34 l-16 -7 l-14 12 l2 20 l16 7"/></g>
+              <circle cx="112" cy="27" r="3.2" fill="#1C6B5E"/><circle cx="126" cy="39" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>8.02</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>416</em></span><span>LogP<em>3.8</em></span>
+              <span>TPSA<em>72</em></span><span>QED<em>.66</em></span>
+              <span>SA<em>3.1</em></span><span>str<em>8.4</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-12</span>
+            <span class="pb" style="background:var(--danger-tint); color:var(--danger)">✗</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M66 38 l14 -11 l16 11 l0 20 l-16 11 l-14 -11 Z"/><path d="M96 38 l18 -9 l18 9 l0 22 l-18 9 l-18 -11"/>
+              <path d="M66 38 l-18 -9 l-16 13"/></g>
+              <circle cx="114" cy="29" r="3.2" fill="#1C6B5E"/><circle cx="32" cy="42" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>7.94</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>431</em></span><span>LogP<em>4.2</em></span>
+              <span>TPSA<em>66</em></span><span>QED<em>.58</em></span>
+              <span>SA<em>3.6</em></span><span>str<em>14.1</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-58</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M62 42 l12 -13 l18 6 l6 20 l-12 13 l-18 -6 Z"/><path d="M98 34 l20 -7 l16 11 l-2 20 l-20 9"/>
+              <path d="M62 42 l-20 -6 l-12 15 l7 18"/></g>
+              <circle cx="118" cy="27" r="3.2" fill="#1C6B5E"/><circle cx="112" cy="67" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>7.88</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>361</em></span><span>LogP<em>2.2</em></span>
+              <span>TPSA<em>98</em></span><span>QED<em>.79</em></span>
+              <span>SA<em>2.2</em></span><span>str<em>5.1</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-03</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M58 38 l18 -9 l16 11 l-2 20 l-18 9 l-16 -11 Z"/><path d="M92 40 l18 -11 l18 11 l0 20 l-18 9"/>
+              <path d="M58 38 l-18 -7 l-14 15 l6 20"/></g>
+              <circle cx="110" cy="29" r="3.2" fill="#1C6B5E"/><circle cx="26" cy="46" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>7.71</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>394</em></span><span>LogP<em>3.0</em></span>
+              <span>TPSA<em>88</em></span><span>QED<em>.72</em></span>
+              <span>SA<em>2.6</em></span><span>str<em>7.0</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-66</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M66 40 l16 -11 l16 11 l0 20 l-16 11 l-16 -11 Z"/><path d="M98 40 l16 -9 l16 9 l0 20"/>
+              <path d="M66 40 l-16 -9 l-18 11 l2 18"/></g>
+              <circle cx="114" cy="31" r="3.2" fill="#1C6B5E"/><circle cx="130" cy="60" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>7.65</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>372</em></span><span>LogP<em>2.7</em></span>
+              <span>TPSA<em>81</em></span><span>QED<em>.76</em></span>
+              <span>SA<em>2.3</em></span><span>str<em>3.9</em></span></div></div>
+        </div>
+
+        <div class="card">
+          <div class="thumb"><span class="rank">L-19</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M68 38 l14 -11 l18 9 l0 22 l-16 9 l-16 -9 Z"/><path d="M100 36 l20 -9 l16 13 l-4 20"/>
+              <path d="M68 38 l-20 -7 l-14 13 l5 20 l18 4"/></g>
+              <circle cx="120" cy="27" r="3.2" fill="#1C6B5E"/><circle cx="34" cy="44" r="3.2" fill="#C42B1C"/></svg>
+          </div>
+          <div class="meta"><div class="aff"><b>7.58</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>408</em></span><span>LogP<em>3.6</em></span>
+              <span>TPSA<em>74</em></span><span>QED<em>.69</em></span>
+              <span>SA<em>2.9</em></span><span>str<em>9.3</em></span></div></div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="inlineparam">Samples <div class="inp">100</div></div>
+    <div class="vrule"></div>
+    <div class="status">Run 2 ready · core growing · 10 atoms fixed, 18 variable ·
+      <b>est. 3–5 min</b> · results below will append as <span style="font-family:var(--font-data)">run 2</span></div>
+    <div class="spacer"></div>
+    <div class="btn sec">Active learning</div>
+    <div class="btn sec">Generate &amp; replace</div>
+    <div class="btn pri">Generate 100 more</div>
+  </div>
+</div>
+<p class="note"><b>How the seven modes gate.</b> The mode column is split by a dashed hairline into a fixed
+186px list of all seven radios and a <b>fixed-width parameter slot</b> beside it. The slot is the only thing that
+changes: Core Growing fills it with the <i>Ring system</i> select plus the two prior checkboxes, De Novo with
+<i>Number of Heavy Atoms</i> and a note, Fragment Growing with <i>Grow size</i> + <i>Prior center file</i> + the
+place-prior button. Because the band's height is fixed at 240px and the slot is a flex child of a fixed-height column,
+<b>no mode can change the size of anything</b> — the canvas and results below never move by a pixel. The atom-selection
+summary lives at the foot of the Settings column (a fixed strip that shows a count and chips, or the words
+"not used in this mode"); the real selecting happens in the viewer, which is where it belongs.</p>
+<p class="note"><b>The 19-row property table</b> is a popover hung off the <i>Property ranges</i> row, 620px wide and
+pinned to the band's bottom edge, laid out as two hairline-separated columns of 10 rows. It overlays the results grid
+rather than pushing anything — you are not reading results while you set a range — and its footer reports the previous
+run's pass rate under the current ranges, the one number
+that tells you whether a range is starving the sampling loop. ADMET opens the same way from the row below.</p>
+</div>
+
+<!-- ══════════════════════════════════════ SCREEN B2 ══════════════════════════════════════ -->
+<div class="shot">
+<p class="cap"><em>B2</em> — The analysis views take over the big stage, not a 370px strip. De Novo selected, so the
+mode slot now holds the heavy-atom count.</p>
+<div class="app">
+
+  <div class="topbar">
+    <div class="brand">PRIISM</div><div class="vrule"></div>
+    <div class="ctxt">Structure-based &middot; <b>5YEA</b> chain A &middot; pocket 6.0 Å, 61 residues</div>
+    <div class="spacer"></div>
+    <div class="runchip">run 1 · 100 kept · 2 m 41 s</div>
+    <div class="tbtn">Save session</div><div class="tbtn">Export SDF</div><div class="tbtn">Reset</div>
+    <div class="gpu"><span class="dot"></span>1 × A100 idle</div>
+  </div>
+
+  <div class="band">
+    <div class="col c-input">
+      <h3>Input &amp; model</h3>
+      <div class="filechip">
+        <span class="ic" style="background:var(--accent-tint); color:var(--accent-ink)">PDB</span>
+        <span class="nm">5YEA_protein.pdb<i>chain A · 312 residues</i></span><span class="x">×</span></div>
+      <div class="filechip">
+        <span class="ic" style="background:var(--warning-tint); color:var(--reference)">SDF</span>
+        <span class="nm">8PR_ref.sdf<i>reference · 28 heavy atoms</i></span><span class="x">×</span></div>
+      <div class="kv">Pocket cutoff <b>6.0 Å → 61 res</b></div>
+      <div class="kv">Workflow <b>SBDD</b></div>
+      <div style="margin-top:auto; padding-top:8px; border-top:1px solid var(--line)">
+        <div class="kv" style="height:20px">Checkpoint <b>flowr_root_v2.2</b></div>
+        <div style="display:flex; gap:6px; margin-top:5px">
+          <span class="badge">affinity head</span><span class="badge g">d_model 512</span>
+          <span class="lnk" style="margin-left:auto">Change</span></div>
+      </div>
+    </div>
+
+    <div class="col c-mode">
+      <h3>Generation mode <span class="hint">run 2</span></h3>
+      <div class="modewrap">
+        <div class="modelist">
+          <div class="m on"><i class="r"></i>De Novo</div>
+          <div class="m"><i class="r"></i>Substructure Inpainting</div>
+          <div class="m"><i class="r"></i>Scaffold Hopping</div>
+          <div class="m"><i class="r"></i>Scaffold Elaboration</div>
+          <div class="m"><i class="r"></i>Linker Inpainting</div>
+          <div class="m"><i class="r"></i>Core Growing</div>
+          <div class="m"><i class="r"></i>Fragment Growing</div>
+        </div>
+        <div class="slot">
+          <div class="slab">De novo</div>
+          <div class="f"><label>Number of heavy atoms</label><div class="inp">28<span class="u">ref: 28</span></div></div>
+          <div class="slotnote">No reference substructure is kept, so the prior options, the atom
+            selection and the substructure filter are all inert in this mode and read as disabled rather than
+            disappearing.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col c-set">
+      <h3>Generation settings <span class="hint">seed 43</span></h3>
+      <div class="row" style="margin-bottom:8px">
+        <div class="f"><label>Samples</label><div class="inp">250</div></div>
+        <div class="f"><label>Batch size</label><div class="inp">25</div></div>
+        <div class="f"><label>Steps</label><div class="inp">100</div></div>
+      </div>
+      <div class="row" style="margin-bottom:8px">
+        <div class="f"><label>Pocket cutoff</label><div class="inp">6.0<span class="u">Å</span></div></div>
+        <div class="f"><label>Random seed</label><div class="inp">43</div></div>
+        <div class="f"><label>Noise scale</label><div class="inp">0.10</div></div>
+      </div>
+      <div class="cb on"><i class="box on">✓</i>Add coordinate noise to the ODE step</div>
+      <div class="cb on"><i class="box on">✓</i>Sample molecule sizes ±10%</div>
+      <div style="margin-top:auto; padding-top:7px; border-top:1px solid var(--line)">
+        <div class="kv" style="color:var(--ink-3)">Atom selection <b style="color:var(--ink-3)">not used in De Novo</b></div>
+      </div>
+    </div>
+
+    <div class="col c-filt">
+      <h3>Filtering &amp; post-processing <span class="hint">applied in this order</span></h3>
+      <div class="fgrid">
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Valid &amp; unique</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Optimize ligands (full)</div></div>
+        <div class="frow2"><div class="cb" style="color:#AAB4C0"><i class="box"></i>Substructure retained</div></div>
+        <div class="frow2"><div class="cb"><i class="box"></i>Optimize ligand Hs only</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Property ranges</div>
+          <span class="pill">6 of 19 ▾</span></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Calculate PB validity</div></div>
+        <div class="frow2"><div class="cb"><i class="box"></i>ADMET model filter</div>
+          <span class="pill g">no model ▾</span></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Filter PB-valid only</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Diversity</div>
+          <div class="inp" style="width:54px; height:22px; margin-left:auto">0.70</div></div>
+        <div class="frow2"><div class="cb on"><i class="box on">✓</i>Calculate strain energies</div></div>
+      </div>
+      <div style="margin-top:auto; padding-top:7px; border-top:1px solid var(--line);
+                  font-size:11.5px; color:var(--ink-3); line-height:1.45">
+        Diversity lowered to 0.70 for this run; de novo output is more varied, so the 0.80 threshold
+        is no longer the binding constraint.
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="stage">
+      <div class="stagehead">
+        <div class="tog">3D complex</div>
+        <div class="tog on">Chemical space</div>
+        <div class="tog">Property space</div>
+        <div class="tog">Affinity</div>
+        <div class="tog">2D contacts</div>
+        <div class="vrule"></div>
+        <div class="inp sel" style="width:104px; height:26px">UMAP</div>
+        <div class="inp sel" style="width:128px; height:26px">colour: pIC50</div>
+        <div class="spacer"></div>
+        <div class="mini">100 generated · 1 reference · Morgan r=2, 4096 bits</div>
+      </div>
+      <div class="canvas" style="background:var(--surface)">
+        <svg width="980" height="616" viewBox="0 0 980 616" style="display:block">
+          <!-- axes -->
+          <g stroke="#E2E7EC" stroke-width="1">
+            <path d="M90 60 V540"/><path d="M90 540 H900"/>
+            <path d="M90 420 H900" opacity=".7"/><path d="M90 300 H900" opacity=".7"/><path d="M90 180 H900" opacity=".7"/>
+            <path d="M292 60 V540" opacity=".7"/><path d="M494 60 V540" opacity=".7"/><path d="M696 60 V540" opacity=".7"/>
+          </g>
+          <g font-family="IBM Plex Mono, monospace" font-size="10.5" fill="#8592A1">
+            <text x="86" y="558" text-anchor="middle">-4</text><text x="292" y="558" text-anchor="middle">-2</text>
+            <text x="494" y="558" text-anchor="middle">0</text><text x="696" y="558" text-anchor="middle">2</text>
+            <text x="898" y="558" text-anchor="middle">4</text>
+            <text x="78" y="544" text-anchor="end">-3</text><text x="78" y="424" text-anchor="end">-1</text>
+            <text x="78" y="304" text-anchor="end">1</text><text x="78" y="184" text-anchor="end">3</text>
+            <text x="78" y="64" text-anchor="end">5</text>
+          </g>
+          <text x="495" y="584" text-anchor="middle" font-size="11.5" fill="#52606F" font-family="Archivo, sans-serif">UMAP 1</text>
+          <text x="26" y="300" text-anchor="middle" font-size="11.5" fill="#52606F" transform="rotate(-90 26 300)"
+                font-family="Archivo, sans-serif">UMAP 2</text>
+
+          <!-- points: lightness encodes pIC50 (pale = low, ink = high) -->
+          <g>
+            <circle cx="214" cy="402" r="6" fill="#B9C2CC"/><circle cx="246" cy="366" r="6" fill="#AEB8C4"/>
+            <circle cx="268" cy="430" r="6" fill="#C2CAD3"/><circle cx="300" cy="392" r="6" fill="#9AA6B3"/>
+            <circle cx="186" cy="448" r="6" fill="#CBD2DA"/><circle cx="330" cy="356" r="6" fill="#8D9AA8"/>
+            <circle cx="352" cy="420" r="6" fill="#A6B1BD"/><circle cx="238" cy="304" r="6" fill="#B2BCC7"/>
+            <circle cx="286" cy="268" r="6" fill="#98A4B1"/><circle cx="318" cy="312" r="6" fill="#8796A4"/>
+            <circle cx="206" cy="264" r="6" fill="#C7CED6"/><circle cx="366" cy="282" r="6" fill="#7D8C9C"/>
+            <circle cx="396" cy="334" r="6" fill="#748495"/><circle cx="420" cy="286" r="6" fill="#6B7C8E"/>
+            <circle cx="448" cy="330" r="6" fill="#5E7183"/><circle cx="470" cy="276" r="6" fill="#55687C"/>
+            <circle cx="494" cy="322" r="6" fill="#4B5F73"/><circle cx="518" cy="262" r="6" fill="#42566B"/>
+            <circle cx="542" cy="308" r="6" fill="#3A4F64"/><circle cx="566" cy="250" r="6" fill="#33485E"/>
+            <circle cx="588" cy="300" r="6" fill="#2C4257"/><circle cx="612" cy="244" r="6" fill="#263C51"/>
+            <circle cx="438" cy="214" r="6" fill="#64768A"/><circle cx="476" cy="190" r="6" fill="#58697E"/>
+            <circle cx="512" cy="208" r="6" fill="#4E6276"/><circle cx="548" cy="176" r="6" fill="#425670"/>
+            <circle cx="584" cy="196" r="6" fill="#374B63"/><circle cx="620" cy="166" r="6" fill="#2E4258"/>
+            <circle cx="398" cy="396" r="6" fill="#8694A3"/><circle cx="432" cy="432" r="6" fill="#95A1AE"/>
+            <circle cx="466" cy="398" r="6" fill="#7C8B9B"/><circle cx="500" cy="440" r="6" fill="#8A98A6"/>
+            <circle cx="534" cy="396" r="6" fill="#6E7F91"/><circle cx="568" cy="438" r="6" fill="#7A8997"/>
+            <circle cx="602" cy="392" r="6" fill="#5F7284"/><circle cx="636" cy="430" r="6" fill="#6B7C8D"/>
+            <circle cx="664" cy="384" r="6" fill="#51667A"/><circle cx="692" cy="424" r="6" fill="#5C6E81"/>
+            <circle cx="650" cy="296" r="6" fill="#223850"/><circle cx="682" cy="254" r="6" fill="#1E3349"/>
+            <circle cx="710" cy="318" r="6" fill="#2A4055"/><circle cx="736" cy="272" r="6" fill="#213A50"/>
+            <circle cx="758" cy="334" r="6" fill="#32485E"/><circle cx="784" cy="296" r="6" fill="#2B4157"/>
+            <circle cx="806" cy="358" r="6" fill="#3B5168"/><circle cx="832" cy="320" r="6" fill="#455B70"/>
+            <circle cx="722" cy="200" r="6" fill="#263D55"/><circle cx="756" cy="166" r="6" fill="#2F4660"/>
+            <circle cx="788" cy="214" r="6" fill="#39506A"/><circle cx="816" cy="178" r="6" fill="#435A73"/>
+            <circle cx="160" cy="356" r="6" fill="#D2D8DF"/><circle cx="142" cy="410" r="6" fill="#D8DDE3"/>
+            <circle cx="176" cy="302" r="6" fill="#CDD4DB"/><circle cx="248" cy="476" r="6" fill="#C5CCD5"/>
+            <circle cx="310" cy="492" r="6" fill="#B6C0CA"/><circle cx="376" cy="474" r="6" fill="#A2AEBB"/>
+            <circle cx="446" cy="500" r="6" fill="#9CA9B6"/><circle cx="518" cy="486" r="6" fill="#8FA0AE"/>
+            <circle cx="594" cy="498" r="6" fill="#86939F"/><circle cx="664" cy="470" r="6" fill="#7B8A98"/>
+            <circle cx="730" cy="452" r="6" fill="#70808F"/><circle cx="800" cy="438" r="6" fill="#687888"/>
+            <circle cx="858" cy="390" r="6" fill="#51667B"/><circle cx="862" cy="260" r="6" fill="#3E5569"/>
+            <circle cx="832" cy="222" r="6" fill="#4A6075"/><circle cx="880" cy="320" r="6" fill="#58697D"/>
+          </g>
+          <!-- selected cluster ring -->
+          <circle cx="672" cy="272" r="78" fill="none" stroke="#2F45D3" stroke-width="1.6" stroke-dasharray="5 4"/>
+          <text x="672" y="178" text-anchor="middle" font-size="11.5" fill="#2335A8"
+                font-family="Archivo, sans-serif" font-weight="600">8 selected · mean pIC50 8.06</text>
+          <!-- highlighted current -->
+          <circle cx="682" cy="254" r="9.5" fill="none" stroke="#2F45D3" stroke-width="2.5"/>
+          <text x="698" y="244" font-size="11" fill="#2335A8" font-family="IBM Plex Mono, monospace">L-07</text>
+          <!-- reference, bronze diamond -->
+          <g transform="translate(404,352)"><rect x="-7" y="-7" width="14" height="14" transform="rotate(45)"
+             fill="#F3EFE4" stroke="#7E6117" stroke-width="2"/></g>
+          <text x="418" y="372" font-size="11" fill="#7E6117" font-family="IBM Plex Mono, monospace">8PR ref</text>
+
+          <!-- colour scale -->
+          <g transform="translate(900,80)">
+            <defs><linearGradient id="g1" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0" stop-color="#D8DDE3"/><stop offset="1" stop-color="#1E3349"/></linearGradient></defs>
+            <rect x="0" y="0" width="13" height="200" fill="url(#g1)" stroke="#D5DBE3"/>
+            <text x="20" y="8" font-size="10.5" fill="#52606F" font-family="IBM Plex Mono, monospace">8.5</text>
+            <text x="20" y="106" font-size="10.5" fill="#52606F" font-family="IBM Plex Mono, monospace">7.3</text>
+            <text x="20" y="203" font-size="10.5" fill="#52606F" font-family="IBM Plex Mono, monospace">6.1</text>
+            <text x="0" y="-10" font-size="10.5" fill="#8592A1" font-family="IBM Plex Mono, monospace">pIC50</text>
+          </g>
+        </svg>
+        <div class="legend">
+          <span>Click a point to load that pose in <b style="font-weight:600">3D complex</b></span>
+          <span>Lasso to select a cluster</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="results">
+      <div class="reshead">
+        <h2>Ligands</h2><span class="mini">100</span>
+        <span class="spacer"></span>
+        <div class="inp sel" style="width:108px; height:26px">pIC50 ↓</div>
+        <div class="inp sel" style="width:96px; height:26px">selected</div>
+        <span class="lnk">Clear</span>
+      </div>
+      <div class="grid">
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-07</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M58 38 l16 -10 l16 10 l0 20 l-16 10 l-16 -10 Z"/><path d="M90 38 l16 -10 l18 10 l0 20 l-18 10"/>
+              <path d="M58 38 l-16 -10 l-16 12"/><path d="M124 38 l18 -8"/></g>
+              <circle cx="106" cy="28" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>8.41</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>402</em></span><span>LogP<em>3.4</em></span>
+              <span>TPSA<em>84</em></span><span>QED<em>.71</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-23</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M64 40 l14 -11 l18 9 l2 20 l-16 11 l-18 -9 Z"/><path d="M98 38 l18 -10 l16 10 l0 20 l-16 10"/></g>
+              <circle cx="116" cy="28" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>8.17</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>388</em></span><span>LogP<em>2.9</em></span>
+              <span>TPSA<em>91</em></span><span>QED<em>.74</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-41</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M60 34 l16 -9 l16 9 l0 22 l-16 9 l-16 -9 Z"/><path d="M92 34 l20 -7 l14 12 l-4 24 l-20 5"/></g>
+              <circle cx="112" cy="27" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>8.02</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>416</em></span><span>LogP<em>3.8</em></span>
+              <span>TPSA<em>72</em></span><span>QED<em>.66</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-12</span>
+            <span class="pb" style="background:var(--danger-tint); color:var(--danger)">✗</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M66 38 l14 -11 l16 11 l0 20 l-16 11 l-14 -11 Z"/><path d="M96 38 l18 -9 l18 9 l0 22 l-18 9"/></g>
+              <circle cx="114" cy="29" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>7.94</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>431</em></span><span>LogP<em>4.2</em></span>
+              <span>TPSA<em>66</em></span><span>QED<em>.58</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-58</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M62 42 l12 -13 l18 6 l6 20 l-12 13 l-18 -6 Z"/><path d="M98 34 l20 -7 l16 11 l-2 20 l-20 9"/></g>
+              <circle cx="118" cy="27" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>7.88</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>361</em></span><span>LogP<em>2.2</em></span>
+              <span>TPSA<em>98</em></span><span>QED<em>.79</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-03</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M58 38 l18 -9 l16 11 l-2 20 l-18 9 l-16 -11 Z"/><path d="M92 40 l18 -11 l18 11 l0 20 l-18 9"/></g>
+              <circle cx="110" cy="29" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>7.71</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>394</em></span><span>LogP<em>3.0</em></span>
+              <span>TPSA<em>88</em></span><span>QED<em>.72</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-66</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M66 40 l16 -11 l16 11 l0 20 l-16 11 l-16 -11 Z"/><path d="M98 40 l16 -9 l16 9 l0 20"/></g>
+              <circle cx="114" cy="31" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>7.65</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>372</em></span><span>LogP<em>2.7</em></span>
+              <span>TPSA<em>81</em></span><span>QED<em>.76</em></span></div></div>
+        </div>
+        <div class="card on">
+          <div class="thumb"><span class="rank">L-19</span>
+            <span class="pb" style="background:var(--success-tint); color:var(--success)">✓</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#18212C" stroke-width="2" fill="none">
+              <path d="M68 38 l14 -11 l18 9 l0 22 l-16 9 l-16 -9 Z"/><path d="M100 36 l20 -9 l16 13 l-4 20"/></g>
+              <circle cx="120" cy="27" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b>7.58</b><span>pIC50</span></div>
+            <div class="props"><span>MW<em>408</em></span><span>LogP<em>3.6</em></span>
+              <span>TPSA<em>74</em></span><span>QED<em>.69</em></span></div></div>
+        </div>
+        <div class="card refcard">
+          <div class="thumb"><span class="rank">REF</span>
+            <svg width="100%" height="80" viewBox="0 0 190 80"><g stroke="#7E6117" stroke-width="2" fill="none">
+              <path d="M62 40 l15 -9 l15 9 l0 18 l-15 9 l-15 -9 Z"/><path d="M92 40 l15 -9 l15 9 l0 18"/></g>
+              <circle cx="107" cy="31" r="3.2" fill="#1C6B5E"/></svg></div>
+          <div class="meta"><div class="aff"><b style="color:var(--reference)">7.60</b><span>exp.</span></div>
+            <div class="props"><span>MW<em>377</em></span><span>LogP<em>3.1</em></span>
+              <span>TPSA<em>78</em></span><span>QED<em>.68</em></span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="actionbar">
+    <div class="inlineparam">Samples <div class="inp">250</div></div>
+    <div class="vrule"></div>
+    <div class="status">Run 2 ready · de novo, 28 heavy atoms · seed 43 ·
+      <b>est. 8–11 min</b> for 250 · 8 ligands from run 1 held in the comparison set</div>
+    <div class="spacer"></div>
+    <div class="btn sec">Active learning on 8</div>
+    <div class="btn sec">Generate &amp; replace</div>
+    <div class="btn pri">Generate 250 more</div>
+  </div>
+</div>
+<p class="note"><b>Setting up → looking at results.</b> There is no transition: the band never leaves, the results grid
+never leaves, and the big stage switches tab. The thing this buys is the loop the tool is actually used in — read a
+run, change the diversity threshold or the mode, generate again, append. The action bar states explicitly whether the
+next run appends or replaces. The price is that 240px of every screen is controls you are not touching while you read,
+and the results grid is 620px instead of 688, so three cards across is the ceiling.</p>
+</div>
+
+</div>
+</body>
+</html>
