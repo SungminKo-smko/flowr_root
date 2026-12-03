@@ -1835,11 +1835,105 @@ async def index():
     return FileResponse(str(FRONTEND_DIR / "index.html"))
 
 
+# ---------------------------------------------------------------------------
+#  Checkpoint metadata for the landing page (GET /checkpoints)
+# ---------------------------------------------------------------------------
+# SECURITY: metadata is read ONLY for files /checkpoints itself discovered under
+# CKPTS_DIR (never a client-supplied path) and only after the resolved path is
+# confirmed to sit inside the resolved CKPTS_DIR (symlinks that escape are refused).
+# torch.load uses weights_only=True, i.e. torch's restricted unpickler (tensors and
+# plain containers only), so a malicious pickle cannot execute code. This works on
+# the shipped Lightning checkpoints; a checkpoint holding other pickled classes in
+# its hyper_parameters fails to load and gets meta=None (no weights_only=False
+# fallback). Residual risk: torch's own parser/unpickler bugs on a hostile file.
+# mmap=True keeps the multi-GB tensor storage off the heap.
+_CKPT_META_CACHE: Dict[tuple, Optional[Dict[str, Any]]] = {}
+_CKPT_META_LOCK = threading.Lock()
+_CKPT_AFFINITY_HEADS = ("pic50_head", "pkd_head", "pki_head", "pec50_head")
+
+
+def _as_int(v: Any) -> Optional[int]:
+    return int(v) if isinstance(v, (int, np.integer)) and not isinstance(v, bool) else None
+
+
+def _as_str(v: Any) -> Optional[str]:
+    return v if isinstance(v, str) else None
+
+
+def _read_checkpoint_meta(path: Path) -> Optional[Dict[str, Any]]:
+    """Extract display metadata from one checkpoint; None if unreadable.
+
+    Never exposes path-like hyperparameters (e.g. save_dir).
+    """
+    try:
+        import torch  # lazy: the server has no torch dependency at import time
+    except ImportError:
+        return None
+    ckpt = None
+    try:
+        ckpt = torch.load(
+            str(path), map_location="cpu", weights_only=True, mmap=True
+        )
+        if not isinstance(ckpt, dict):
+            return None
+        hp = ckpt.get("hyper_parameters")
+        hp = hp if isinstance(hp, dict) else {}
+        affinity = hp.get("predict_affinity")
+        if not isinstance(affinity, bool):
+            sd = ckpt.get("state_dict")
+            if isinstance(sd, dict):
+                affinity = any(
+                    any(h in k for h in _CKPT_AFFINITY_HEADS) for k in sd
+                )
+            else:
+                affinity = None
+        return {
+            "d_model": _as_int(hp.get("d_inv")),
+            "affinity": affinity,
+            "architecture": _as_str(hp.get("architecture")),
+            "dataset": _as_str(hp.get("dataset")),
+            "global_step": _as_int(ckpt.get("global_step")),
+        }
+    except Exception as exc:  # corrupt/odd file must never break the endpoint
+        logger.debug("[checkpoints] metadata unreadable for %s: %s", path, exc)
+        return None
+    finally:
+        del ckpt
+
+
+def _checkpoint_entry(f: Path) -> Dict[str, Any]:
+    """Blocking: build one /checkpoints entry (stat + cached metadata)."""
+    entry: Dict[str, Any] = {"name": f.stem, "path": str(f)}
+    try:
+        resolved = f.resolve()
+        st = resolved.stat()
+    except OSError:
+        entry.update(size=0, mtime=0.0, meta=None)
+        return entry
+    entry["size"] = int(st.st_size)
+    entry["mtime"] = float(st.st_mtime)
+    try:
+        inside = resolved.is_relative_to(CKPTS_DIR.resolve())
+    except (OSError, ValueError):
+        inside = False
+    if not inside:
+        entry["meta"] = None
+        return entry
+    key = (str(resolved), st.st_mtime, st.st_size)
+    # The lock is held across the read so concurrent requests do not stampede
+    # on the same file; the second waiter finds the cache filled.
+    with _CKPT_META_LOCK:
+        if key not in _CKPT_META_CACHE:
+            _CKPT_META_CACHE[key] = _read_checkpoint_meta(resolved)
+        entry["meta"] = _CKPT_META_CACHE[key]
+    return entry
+
+
 @app.get("/checkpoints")
 async def list_checkpoints(workflow: str = "sbdd"):  # NOSONAR
     """Scan the ckpts/{workflow} directory and return available checkpoints."""
     # Acknowledged: high cognitive complexity — refactoring deferred (python:S3776).
-    base: List[Dict[str, str]] = []
+    base: List[Any] = []
     project: List[Dict[str, Any]] = []
 
     # Determine root based on workflow type
@@ -1858,7 +1952,7 @@ async def list_checkpoints(workflow: str = "sbdd"):  # NOSONAR
     if scan_dir.is_dir():
         for f in sorted(scan_dir.iterdir()):
             if f.is_file() and f.suffix == ".ckpt":
-                base.append({"name": f.stem, "path": str(f)})
+                base.append(f)
                 logger.debug("[checkpoints]   base: %s", f.name)
 
         project_root = scan_dir / "project_model"
@@ -1870,12 +1964,26 @@ async def list_checkpoints(workflow: str = "sbdd"):  # NOSONAR
                         project.append(
                             {
                                 "project_id": proj_dir.name,
-                                "checkpoints": [
-                                    {"name": c.stem, "path": str(c)}
-                                    for c in ckpts_in_proj
-                                ],
+                                "checkpoints": ckpts_in_proj,
                             }
                         )
+
+    # Stat + metadata read are blocking (cached): keep them off the event loop.
+    loop = asyncio.get_running_loop()
+    base = list(
+        await asyncio.gather(
+            *(loop.run_in_executor(None, _checkpoint_entry, f) for f in base)
+        )
+    )
+    for proj in project:
+        proj["checkpoints"] = list(
+            await asyncio.gather(
+                *(
+                    loop.run_in_executor(None, _checkpoint_entry, c)
+                    for c in proj["checkpoints"]
+                )
+            )
+        )
 
     logger.debug(
         "[checkpoints] Found %d base, %d project checkpoints", len(base), len(project)
