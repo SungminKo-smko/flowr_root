@@ -19,7 +19,7 @@
             width: 100%;
             height: 100%;
             overflow: hidden;
-            background: #E9E3DC;
+            background: #EEF1F4;
         }
 
         #app {
@@ -33,9 +33,9 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            color: #594f62;
-            font: 14px/1.5 Inter, sans-serif;
-            background: #E9E3DC;
+            color: #52606F;
+            font: 14px/1.5 Archivo, system-ui, sans-serif;
+            background: #EEF1F4;
         }
 
         .embed-message.embed-loading {
@@ -73,7 +73,7 @@
             showMessage('Initializing Mol* viewer...', true);
             try {
                 viewer = await molstar.Viewer.create(app, {
-                    viewportBackgroundColor: '#E9E3DC',
+                    viewportBackgroundColor: '#EEF1F4',
                     layoutIsExpanded: false,
                     layoutShowControls: true,
                     layoutShowRemoteState: false,

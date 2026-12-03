@@ -4,7 +4,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>FLOWR — Ligand Generation</title>
+    <title>PRIISM — Ligand Generation</title>
+    <meta name="description"
+        content="PRIISM (Predictive Research Intelligence Integrating Structure &amp; Morphology) — ligand generation">
     <!-- Note: inline onclick handlers are present for historical reasons; consider migrating to addEventListener. -->
 
     <!-- 3Dmol.js for molecular visualization -->
@@ -16,51 +18,30 @@
     <!-- Plotly.js for chemical/property space visualizations -->
     <script src="/static/lib/plotly-2.35.0.min.js"></script>
 
-    <!-- Google Fonts (with fallback to system fonts via CSS) -->
+    <!-- Google Fonts (with fallback to system fonts via CSS).
+         Archivo is loaded as a variable font: the wdth axis carries PRIISM's
+         font-stretch device (88% / 92% / 105% / 112%). -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20260626b">
+    <link rel="stylesheet" href="/static/style.css?v=20261203-priism3">
     <link rel="icon" type="image/svg+xml"
-        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='28' y2='28'%3E%3Cstop offset='0%25' stop-color='%23DFC6F6'/%3E%3Cstop offset='100%25' stop-color='%23D5D653'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='14' cy='14' r='13' stroke='url(%23g)' stroke-width='2' fill='none'/%3E%3Ccircle cx='14' cy='14' r='6' fill='url(%23g)'/%3E%3Ccircle cx='8' cy='8' r='2.5' fill='%23DFC6F6'/%3E%3Ccircle cx='20' cy='8' r='2.5' fill='%23c8b2dd'/%3E%3Ccircle cx='8' cy='20' r='2.5' fill='%23D5D653'/%3E%3Ccircle cx='20' cy='20' r='2.5' fill='%23ae9e66'/%3E%3C/svg%3E">
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
 
 <body>
-
-    <!-- SVG sprite sheet for reused logos -->
-    <svg style="display: none" aria-hidden="true">
-        <defs>
-            <linearGradient id="flowr-grad" x1="0" y1="0" x2="28" y2="28">
-                <stop offset="0%" stop-color="#DFC6F6" />
-                <stop offset="100%" stop-color="#D5D653" />
-            </linearGradient>
-        </defs>
-        <symbol id="flowr-logo" viewBox="0 0 28 28">
-            <circle cx="14" cy="14" r="13" stroke="url(#flowr-grad)" stroke-width="2" fill="none" />
-            <circle cx="14" cy="14" r="6" fill="url(#flowr-grad)" />
-            <circle cx="8" cy="8" r="2.5" fill="#DFC6F6" />
-            <circle cx="20" cy="8" r="2.5" fill="#c8b2dd" />
-            <circle cx="8" cy="20" r="2.5" fill="#D5D653" />
-            <circle cx="20" cy="20" r="2.5" fill="#ae9e66" />
-            <line x1="8" y1="8" x2="14" y2="14" stroke="#DFC6F6" stroke-width="1" opacity="0.5" />
-            <line x1="20" y1="8" x2="14" y2="14" stroke="#c8b2dd" stroke-width="1" opacity="0.5" />
-            <line x1="8" y1="20" x2="14" y2="14" stroke="#D5D653" stroke-width="1" opacity="0.5" />
-            <line x1="20" y1="20" x2="14" y2="14" stroke="#ae9e66" stroke-width="1" opacity="0.5" />
-        </symbol>
-    </svg>
 
     <!-- ===== ENTRY / LANDING PAGE ===== -->
     <div id="landing-page" class="landing-page hidden">
         <div class="landing-card">
             <div class="landing-logo">
-                <svg width="56" height="56" viewBox="0 0 28 28" fill="none">
-                    <use href="#flowr-logo"></use>
-                </svg>
-                <h1 class="landing-title">FLOWR</h1>
+                <h1 class="landing-title">PRIISM</h1>
+                <span class="brand-full">Predictive Research Intelligence Integrating Structure &amp; Morphology</span>
             </div>
-            <p class="landing-subtitle"><strong>Flow Matching for Structure-Aware Ligand Generation</strong></p>
+            <p class="landing-subtitle">Flow Matching for Structure-Aware Ligand Generation</p>
 
             <div class="landing-divider"></div>
 
@@ -110,7 +91,7 @@
                     <input type="radio" name="ckpt-type" value="base" checked onchange="onCkptTypeChange('base')">
                     <div class="landing-option-content">
                         <span class="landing-option-label">Base Model</span>
-                        <span class="landing-option-desc">Pre-trained FLOWR checkpoint</span>
+                        <span class="landing-option-desc">Pre-trained base checkpoint</span>
                     </div>
                 </label>
                 <label class="landing-option" id="opt-project">
@@ -149,6 +130,10 @@
             <p class="landing-footer-text" id="ckpt-dir-text">
                 Checkpoint files are loaded from the <code>ckpts/sbdd</code> directory.
             </p>
+            <!-- LICENSE clause 4 attribution (the workbench footer was removed). -->
+            <p class="landing-footer-text" id="attribution-text">
+                PRIISM is built on FLOWR.ui (source-available, see <code>flowr_vis/LICENSE</code>).
+            </p>
         </div>
 
         <!-- Session restore divider (between cards) -->
@@ -182,16 +167,25 @@
             <div class="topbar-left">
                 <div class="logo" role="button" tabindex="0" onclick="returnToLanding()"
                     title="Back to checkpoint selection" aria-label="Back to checkpoint selection">
-                    <div class="logo-icon">
-                        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-                            <use href="#flowr-logo"></use>
-                        </svg>
-                    </div>
-                    <span class="logo-text">FLOWR</span>
+                    <span class="brand-mark">PRIISM</span>
+                    <span class="brand-full">Predictive Research Intelligence Integrating Structure &amp;
+                        Morphology</span>
                 </div>
                 <span class="topbar-subtitle" id="topbar-subtitle">Structure-Based Ligand Generation</span>
             </div>
             <div class="topbar-right">
+                <!-- Two-stage switch: the right pane is one surface with two
+                     states, and this is the only way between them. -->
+                <div class="stage-seg" id="stage-seg" role="tablist" aria-label="Workbench stage">
+                    <button type="button" class="stage-seg-btn on" id="stage-tab-setup" role="tab"
+                        aria-selected="true" aria-controls="setup-pane" onclick="setWorkbenchStage('setup')">
+                        Set up run
+                    </button>
+                    <button type="button" class="stage-seg-btn" id="stage-tab-results" role="tab"
+                        aria-selected="false" aria-controls="results-panel" onclick="setWorkbenchStage('results')">
+                        Results<span class="stage-seg-n" id="stage-results-count">—</span>
+                    </button>
+                </div>
                 <button class="btn-reset-session" id="save-session-btn" onclick="saveSession()"
                     title="Save current session to file">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -202,15 +196,8 @@
                     </svg>
                     SAVE
                 </button>
-                <button class="btn-reset-session" id="load-session-btn"
-                    onclick="document.getElementById('main-session-file').click()" title="Load a saved session file">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                        stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                    </svg>
-                    LOAD
-                </button>
-                <input type="file" id="main-session-file" accept=".json" class="hidden">
+                <!-- "Load session" now sits in the action bar, as the
+                     mockup's secondary action beside Generate. -->
                 <button class="btn-reset-session" id="reset-session-btn" onclick="resetCurrentSession()"
                     title="Clear uploads and reset current session">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -227,656 +214,24 @@
 
         <!-- ===== MAIN LAYOUT ===== -->
         <div class="main-container">
-            <!-- ===== LEFT PANEL: CONTROLS ===== -->
-            <aside class="panel panel-left" aria-label="Configuration">
-                <!-- Overlay shown when sidebar is locked post-generation -->
-                <div id="sidebar-lock-overlay" class="sidebar-lock-overlay hidden">
-                    <span>Select reference ligand to unlock controls</span>
-                </div>
-                <div class="panel-section">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Input Files
-                    </h3>
-
-                    <!-- SBDD guidance banner -->
-                    <div class="input-guidance sbdd-only" id="sbdd-guidance">
-                        <p style="margin: 0 0 var(--space-1) 0;"><strong>Two options for structure-based generation:</strong></p>
-                        <ol style="margin: 0; padding-left: var(--space-4-5); font-size: var(--text-base); color: #6f637b; line-height: var(--leading-normal);">
-                            <li><strong>Protein + Ligand</strong> — upload both to identify the binding site</li>
-                            <li><strong>Protein Pocket only</strong> — upload a pre-cut pocket PDB and specify the
-                                number of heavy atoms to generate</li>
-                        </ol>
-                    </div>
-
-                    <!-- LBDD guidance banner -->
-                    <div class="input-guidance lbdd-only hidden" id="lbdd-guidance">
-                        <p style="margin: 0 0 var(--space-1) 0;"><strong>Three options for ligand-based generation:</strong></p>
-                        <ol style="margin: 0; padding-left: var(--space-4-5); font-size: var(--text-base); color: #6f637b; line-height: var(--leading-normal);">
-                            <li><strong>Reference molecule</strong> — upload an SDF/MOL file</li>
-                            <li><strong>SMILES string</strong> — enter a SMILES and generate a 3D conformer</li>
-                            <li><strong>From scratch</strong> — specify only the number of heavy atoms (no reference
-                                needed)</li>
-                        </ol>
-                    </div>
-
-                    <!-- Strong divider between guidance and database loaders -->
-                    <hr class="db-loaders-divider sbdd-only" id="db-loaders-divider">
-
-                    <!-- RCSB PDB fetch (SBDD only) -->
-                    <div class="rcsb-section sbdd-only" id="rcsb-section">
-                        <span class="rcsb-title">Load from RCSB</span>
-                        <div class="rcsb-search-row">
-                            <input type="text" class="input-text" id="rcsb-pdb-input" placeholder="PDB ID (e.g. 5YEA)"
-                                maxlength="4"
-                                onkeydown="if(event.key==='Enter')document.getElementById('rcsb-fetch-btn').click()">
-                            <button class="btn-rcsb-search" id="rcsb-fetch-btn" onclick="fetchFromRCSB()">
-                                Search PDB
-                            </button>
-                        </div>
-                        <div class="rcsb-success hidden" id="rcsb-success">
-                            <span class="check-icon">✓</span>
-                            <span id="rcsb-loaded-label"></span>
-                        </div>
-                    </div>
-                    <hr class="rcsb-divider sbdd-only" id="rcsb-divider">
-
-
-                    <!-- Protein upload (SBDD only) -->
-                    <div class="upload-group sbdd-only" id="protein-upload-group">
-                        <span class="upload-label">Protein Structure</span>
-                        <div class="upload-area" id="protein-upload-area">
-                            <input type="file" id="protein-file" accept=".pdb,.cif,.mmcif"
-                                onchange="uploadProtein(this)" hidden>
-                            <div class="upload-placeholder" id="protein-placeholder">
-                                <span class="upload-icon"></span>
-                                <span>Drop PDB / CIF file or <a class="browse-link"
-                                        onclick="document.getElementById('protein-file').click()">browse</a></span>
-                            </div>
-                            <div class="upload-success hidden" id="protein-success">
-                                <span class="check-icon">✓</span>
-                                <span id="protein-filename"></span>
-                            </div>
-                        </div>
-                        <!-- Pocket-only mode button (shown after protein upload, SBDD) -->
-                        <div id="pocket-only-toggle" class="pocket-only-toggle hidden">
-                            <button class="btn btn-sm btn-outline btn-pocket-only" id="pocket-only-btn"
-                                onclick="enablePocketOnlyMode()">
-                                Continue without ligand (pocket-only de novo)
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Ligand upload (both SBDD and LBDD) -->
-                    <div class="upload-group" id="ligand-upload-group">
-                        <span class="upload-label" id="ligand-upload-label">Ligand</span>
-                        <div class="upload-area" id="ligand-upload-area">
-                            <input type="file" id="ligand-file" accept=".sdf,.mol,.mol2,.pdb"
-                                onchange="uploadLigand(this)" hidden>
-                            <div class="upload-placeholder" id="ligand-placeholder">
-                                <span class="upload-icon"></span>
-                                <span>Drop SDF / MOL file or <a class="browse-link"
-                                        onclick="document.getElementById('ligand-file').click()">browse</a></span>
-                            </div>
-                            <div class="upload-success hidden" id="ligand-success">
-                                <span class="check-icon">✓</span>
-                                <span id="ligand-filename"></span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Ligand info -->
-                    <div id="ligand-info" class="info-card hidden">
-                        <div class="info-row">
-                            <span class="info-label">SMILES</span>
-                            <code class="info-value info-value-smiles" id="ligand-smiles" title="Click to expand"
-                                onclick="this.classList.toggle('expanded')"></code>
-                        </div>
-                        <div class="info-row">
-                            <span class="info-label">Heavy atoms</span>
-                            <span class="info-value" id="ligand-heavy-atoms"></span>
-                        </div>
-                        <div class="info-row">
-                            <span class="info-label">Total atoms</span>
-                            <span class="info-value" id="ligand-total-atoms"></span>
-                        </div>
-                        <div class="info-row hidden">
-                            <span class="info-label">Ref. Affinity</span>
-                            <span class="info-value affinity-ref-badge" id="ligand-ref-affinity"></span>
-                        </div>
-                        <div class="info-row">
-                            <span class="info-label">Hydrogens</span>
-                            <span class="info-value">
-                                <button class="btn btn-xs btn-outline" id="btn-remove-hs" onclick="removeRefHydrogens()"
-                                    title="Remove hydrogens from reference ligand">Remove Hs</button>
-                                <button class="btn btn-xs btn-outline" id="btn-add-hs" onclick="addRefHydrogens()"
-                                    title="Add hydrogens to reference ligand">Add Hs</button>
-                            </span>
-                        </div>
-                    </div>
-
-                    <!-- SMILES input (LBDD only) -->
-                    <div class="upload-group lbdd-only hidden" id="smiles-input-group">
-                        <label class="upload-label" for="smiles-input">Or enter a SMILES string</label>
-                        <div class="smiles-input-row">
-                            <input type="text" id="smiles-input" class="input-text"
-                                placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O">
-                            <button class="btn btn-sm btn-primary" onclick="submitSmiles()" id="smiles-submit-btn">
-                                Generate 3D
-                            </button>
-                        </div>
-                        <div class="smiles-file-row" style="margin-top: var(--space-1);">
-                            <input type="file" id="smiles-file" accept=".smi,.txt" hidden
-                                onchange="uploadSmilesFile(this)">
-                            <button class="btn btn-xs btn-outline"
-                                onclick="document.getElementById('smiles-file').click()">
-                                Upload .smi / .txt
-                            </button>
-                            <span class="muted-text" id="smiles-file-name"></span>
-                        </div>
-                    </div>
-
-                    <!-- LBDD: Generate from scratch button (no reference) -->
-                    <div class="upload-group lbdd-only hidden" id="lbdd-scratch-group">
-                        <span class="upload-label">Or generate from scratch</span>
-                        <button class="btn btn-sm btn-outline btn-pocket-only" id="lbdd-scratch-btn"
-                            onclick="enableLbddScratchMode()">
-                            Generate without reference
-                        </button>
-                    </div>
-
-                    <!-- Conformer picker (LBDD, shown after SMILES → 3D) -->
-                    <div id="conformer-picker" class="conformer-picker hidden">
-                        <span class="upload-label">Select Conformer</span>
-                        <div id="conformer-grid" class="conformer-grid"></div>
-                    </div>
-                </div>
-
-                <!-- Generation Mode -->
-                <div class="panel-section needs-inputs hidden" id="gen-mode-section">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Generation Mode
-                    </h3>
-
-                    <div class="mode-selector">
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="denovo" checked
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">De Novo</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Generate a completely new ligand from scratch, without any substructure constraints.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="substructure_inpainting"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Substructure Inpainting</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Select specific atoms to be replaced while keeping the remaining substructure fixed.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="scaffold_hopping"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Scaffold Hopping</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Automatically detect and regenerate the molecular scaffold while preserving functional groups.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="scaffold_elaboration"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Scaffold Elaboration</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Regenerate functional groups while keeping the scaffold fixed.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="linker_inpainting"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Linker Inpainting</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Regenerate linker regions that connect molecular fragments.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="core_growing"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Core Growing</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Select a core substructure from the reference ligand and grow new atoms around it.">?</span>
-                        </label>
-                        <label class="mode-option">
-                            <input type="radio" name="gen-mode" value="fragment_growing"
-                                onchange="onModeChange(this.value)">
-                            <span class="mode-label">Fragment Growing</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Grow additional atoms onto a provided molecular fragment.">?</span>
-                        </label>
-                    </div>
-
-                    <!-- Number of heavy atoms (de novo mode, both SBDD and LBDD) -->
-                    <div class="sub-options hidden" id="num-heavy-atoms-group" style="margin-top: var(--space-1-5);">
-                        <label class="setting-label" for="num-heavy-atoms">Number of Heavy Atoms
-                            <span class="help-tooltip"
-                                data-tooltip="Specify the number of heavy atoms for de novo generation.">?</span>
-                        </label>
-                        <div class="num-heavy-atoms-row">
-                            <input type="number" id="num-heavy-atoms" class="input-number" min="1" max="200" value=""
-                                placeholder="e.g. 25" oninput="onNumHeavyAtomsChange()">
-                            <span class="muted-text" id="num-heavy-atoms-hint" style="font-size: var(--text-sm);"></span>
-                        </div>
-                    </div>
-
-                    <!-- Anisotropic prior (shown for applicable conditional modes) -->
-                    <div id="anisotropic-prior-opt" class="sub-options hidden" style="margin-top: var(--space-1-5);">
-                        <label class="mode-option" style="gap: var(--space-2);">
-                            <input type="checkbox" id="anisotropic-prior-cb"
-                                onchange="onAnisotropicPriorChange(this.checked)">
-                            <span class="mode-label">Anisotropic prior</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Use a directional (anisotropic) Gaussian prior instead of a spherical one. The prior cloud is elongated along the growth direction, which can improve generation quality for conditional modes. Requires a reference point cloud.">?</span>
-                        </label>
-                    </div>
-
-                    <!-- Ref-ligand CoM prior shift (shown for scaffold_hopping, scaffold_elaboration, linker_inpainting, core_growing) -->
-                    <div id="ref-ligand-com-prior-opt" class="sub-options hidden" style="margin-top: var(--space-1-5);">
-                        <label class="mode-option" style="gap: var(--space-2);">
-                            <input type="checkbox" id="ref-ligand-com-prior-cb"
-                                onchange="onRefLigandComPriorChange(this.checked)">
-                            <span class="mode-label">Ref-ligand CoM prior</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Shift the prior cloud center to the center of mass of the variable (to-be-generated) fragment of the reference ligand. Useful for conditional modes where the generated part should roughly align with the original variable region.">?</span>
-                        </label>
-                    </div>
-
-                    <!-- Fragment Growing extra options (hidden by default) -->
-                    <div id="fragment-growing-opts" class="sub-options hidden">
-                        <div class="setting-group">
-                            <label class="setting-label" for="grow-size">Grow size
-                                <span class="help-tooltip"
-                                    data-tooltip="Number of heavy atoms to generate additionally on top of the input fragment. Required for fragment growing.">?</span>
-                            </label>
-                            <input type="number" id="grow-size" min="1" max="50" value="5" class="input-number"
-                                oninput="onGrowSizeChange()">
-                        </div>
-                        <div class="setting-group">
-                            <label class="setting-label" for="prior-center-file">Prior center file
-                                <span class="help-tooltip"
-                                    data-tooltip="Optional XYZ file specifying the center of the growing region. The center of mass of all coordinates in the file will be used to bias where new atoms are placed.">?</span>
-                            </label>
-                            <div class="file-pick-wrapper">
-                                <input type="file" id="prior-center-file" accept=".xyz" hidden
-                                    onchange="onPriorCenterFileChange(this)">
-                                <button class="btn btn-sm btn-outline"
-                                    onclick="document.getElementById('prior-center-file').click()">Choose file</button>
-                                <span class="file-pick-name" id="prior-center-filename"></span>
-                            </div>
-                        </div>
-                        <div class="setting-group">
-                            <span class="setting-label">Place prior cloud
-                                <span class="help-tooltip"
-                                    data-tooltip="Visually position the prior point cloud in the 3D viewer. Click to place the center, then drag to adjust. Hold Shift and drag to reposition. Normal rotation/zoom works when not holding Shift.">?</span>
-                            </span>
-                            <div style="display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap;">
-                                <button class="btn btn-sm btn-outline" id="place-prior-btn"
-                                    onclick="togglePriorPlacement()">
-                                    <span id="place-prior-icon"></span> Place
-                                </button>
-                                <button class="btn btn-sm btn-outline hidden" id="reset-prior-pos-btn"
-                                    onclick="resetPriorPosition()"
-                                    title="Reset to default position (ligand center of mass)">↺ Reset</button>
-                                <span class="muted-text" id="prior-coords-display" style="font-size: var(--text-sm);"></span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Core Growing extra options (hidden by default) -->
-                    <div id="core-growing-opts" class="sub-options hidden">
-                        <div class="setting-group">
-                            <label class="setting-label" for="ring-system-index">Ring system
-                                <span class="help-tooltip"
-                                    data-tooltip="Which ring system to use as the core. The molecule may contain multiple separate ring systems. Index 0 is the first (largest) ring system.">?</span>
-                            </label>
-                            <select id="ring-system-index" class="select-input"
-                                onchange="onRingSystemIndexChange(this.value)">
-                                <option value="0">Ring system 0</option>
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Atom Selection (only for substructure_inpainting) -->
-                <div class="panel-section hidden" id="atom-selection-section">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Atom Selection
-                    </h3>
-                    <p class="section-desc"><b>Shift+click</b> atoms in the 3D viewer to select/deselect, or
-                        <b>Shift+drag</b> to lasso-select multiple atoms for
-                        <b>replacement</b>. Selected
-                        atoms (shown in <b style="color: #CE93D8">purple</b>) will be regenerated; all other atoms are
-                        kept
-                        fixed.
-                    </p>
-
-                    <div class="atom-selection-controls">
-                        <button class="btn btn-sm btn-outline" onclick="clearSelection()"
-                            title="Deselect all atoms (no inpainting)">
-                            Clear All
-                        </button>
-                        <button class="btn btn-sm btn-outline" onclick="selectAllAtoms()"
-                            title="Mark all atoms for replacement">
-                            Select All
-                        </button>
-                        <button class="btn btn-sm btn-outline" onclick="selectHeavyAtoms()"
-                            title="Select heavy atoms only">
-                            Heavy Atoms
-                        </button>
-                    </div>
-
-                    <div id="selected-atoms-list" class="selected-atoms-container">
-                        <span class="muted-text">No atoms marked for replacement</span>
-                    </div>
-
-                </div>
-
-                <!-- Generation Settings -->
-                <div class="panel-section needs-inputs hidden">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Generation Settings
-                    </h3>
-
-                    <div class="setting-group-stacked">
-                        <label class="setting-label" for="n-samples">Number of samples</label>
-                        <div class="slider-row">
-                            <input type="range" id="n-samples" min="10" max="1000" step="10" value="100" class="slider"
-                                oninput="document.getElementById('n-samples-val').textContent = this.value">
-                            <span class="setting-value" id="n-samples-val">100</span>
-                        </div>
-                    </div>
-
-                    <div class="setting-group-stacked">
-                        <label class="setting-label" for="batch-size">Batch size</label>
-                        <div class="slider-row">
-                            <input type="range" id="batch-size" min="1" max="100" value="25" class="slider"
-                                oninput="document.getElementById('batch-size-val').textContent = this.value">
-                            <span class="setting-value" id="batch-size-val">25</span>
-                        </div>
-                    </div>
-
-                    <div class="setting-group-stacked">
-                        <label class="setting-label" for="integration-steps">Integration steps</label>
-                        <div class="slider-row">
-                            <input type="range" id="integration-steps" min="20" max="200" step="10" value="100"
-                                class="slider" oninput="document.getElementById('steps-val').textContent = this.value">
-                            <span class="setting-value" id="steps-val">100</span>
-                        </div>
-                    </div>
-
-                    <div class="setting-group-stacked sbdd-only" id="pocket-cutoff-group">
-                        <label class="setting-label" for="pocket-cutoff">Pocket cutoff (Å)</label>
-                        <div class="slider-row">
-                            <input type="range" id="pocket-cutoff" min="3" max="12" step="0.5" value="6" class="slider"
-                                oninput="document.getElementById('cutoff-val').textContent = this.value">
-                            <span class="setting-value" id="cutoff-val">6.0</span>
-                        </div>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="setting-label" for="gen-seed">Random seed</label>
-                        <input type="number" id="gen-seed" class="input-number" value="42" min="0" max="999999"
-                            step="1">
-                        <span class="help-tooltip"
-                            data-tooltip="Random seed for reproducibility. Change this to get different generation results.">?</span>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="sample-mol-sizes">
-                            <span>Sample mol sizes</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Sample molecule sizes within ±10% of the reference ligand size (or grow_size if fragment growing is enabled).">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="add-noise" checked>
-                            <span>Add noise</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Add Gaussian noise to initial coordinates during sampling. Higher values increase diversity but may reduce quality.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group-stacked sub-option-inline" id="noise-scale-group">
-                        <label class="setting-label" for="noise-scale">Scale</label>
-                        <div class="slider-row">
-                            <input type="range" id="noise-scale" min="0" max="1" step="0.05" value="0.1" class="slider"
-                                oninput="document.getElementById('noise-scale-val').textContent = this.value">
-                            <span class="setting-value" id="noise-scale-val">0.1</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Filtering & Post-Processing -->
-                <div class="panel-section needs-inputs hidden">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Filtering & Post-Processing
-                    </h3>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-valid-unique" checked>
-                            <span>Filter valid & unique</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Remove invalid molecules and duplicates from the generated set.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-cond-substructure">
-                            <span>Filter substructure</span>
-                            <span class="help-tooltip"
-                                data-tooltip="In inpainting/conditional modes, enforce that fixed substructures are preserved exactly (no modifications to the fixed part). Recommended for scaffold, functional group, linker, and core modes.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-diversity" checked>
-                            <span>Filter diversity</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Remove molecules that are too similar to each other (Tanimoto fingerprint threshold).">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group-stacked sub-option-inline" id="diversity-threshold-group">
-                        <label class="setting-label" for="diversity-threshold">Threshold</label>
-                        <div class="slider-row">
-                            <input type="range" id="diversity-threshold" min="0.1" max="1.0" step="0.05" value="0.8"
-                                class="slider" oninput="document.getElementById('div-thresh-val').textContent = this.value">
-                            <span class="setting-value" id="div-thresh-val">0.8</span>
-                        </div>
-                    </div>
-
-                    <div class="setting-group sbdd-only" id="opt-full-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="optimize-gen-ligs">
-                            <span>Optimize ligands (full)</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Protonate and optimize all generated ligands in-pocket using force-field minimization. Reports RMSD and strain.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group sbdd-only" id="opt-hs-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="optimize-gen-ligs-hs">
-                            <span>Optimize ligand Hs only</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Protonate generated ligands and only optimize hydrogen positions in-pocket.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group sbdd-only" id="pb-valid-calc-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="calculate-pb-valid">
-                            <span>Calculate PB validity</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Calculate PoseBusters validity for all generated molecules. Reports mean and std.">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group sbdd-only" id="pb-valid-filter-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-pb-valid">
-                            <span>Filter PB-valid only</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Keep only PoseBusters-valid molecules (implies calculating PB validity).">?</span>
-                        </label>
-                    </div>
-
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="calculate-strain">
-                            <span>Calculate strain energies</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Calculate internal strain energies for all generated molecules.">?</span>
-                        </label>
-                    </div>
-
-                    <!-- LBDD optimization method -->
-                    <div class="setting-group lbdd-only hidden" id="lbdd-opt-group">
-                        <label class="setting-label" for="lbdd-optimize-method">Optimization
-                            <span class="help-tooltip"
-                                data-tooltip="Post-generation optimization method. RDKit uses MMFF force-field; xTB uses semi-empirical quantum mechanics.">?</span>
-                        </label>
-                        <select id="lbdd-optimize-method" class="select-input">
-                            <option value="none">None</option>
-                            <option value="rdkit">RDKit (MMFF)</option>
-                            <option value="xtb">xTB</option>
-                        </select>
-                    </div>
-
-                    <!-- Property Filter (collapsible) -->
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-properties">
-                            <span>Filter by properties</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Filter generated molecules by RDKit molecular properties. When enabled, only molecules within the specified property ranges will be kept. Defaults are ±20% of the reference ligand.">?</span>
-                        </label>
-                    </div>
-
-                    <div id="property-filter-panel" class="prop-filter-panel hidden">
-                        <div id="property-filter-list" class="prop-filter-list">
-                            <!-- Dynamically populated by JS when ref properties are available -->
-                            <div class="prop-filter-placeholder">
-                                Upload a reference ligand to configure property ranges.
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- ADMET Model Filter -->
-                    <div class="setting-group">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="filter-adme">
-                            <span>ADMET model filter</span>
-                            <span class="help-tooltip"
-                                data-tooltip="Upload a pre-trained ADMET model to filter generated molecules by predicted ADMET properties (e.g., clearance, hERG liability).">?</span>
-                        </label>
-                    </div>
-
-                    <div id="adme-filter-panel" class="prop-filter-panel hidden">
-                        <div id="adme-filter-entries" class="adme-filter-entries">
-                            <div class="adme-entry" id="adme-entry-0">
-                                <div class="adme-entry-row">
-                                    <input type="text" class="input-text adme-name" placeholder="Property name"
-                                        title="Name for this ADMET property (e.g. clearance, hERG)">
-                                    <label class="btn btn-sm btn-outline adme-upload-btn">
-                                        <span>Upload Model</span>
-                                        <input type="file" class="adme-model-file"
-                                            accept=".pt,.pth,.pkl,.joblib,.ckpt,.onnx,.bin" hidden>
-                                    </label>
-                                    <button type="button" class="btn btn-sm btn-outline"
-                                        onclick="this.closest('.adme-entry').remove()"
-                                        title="Remove this filter">✕</button>
-                                </div>
-                                <div class="adme-entry-row">
-                                    <label class="adme-range-label" for="adme-min-0">Min</label>
-                                    <input type="number" class="input-number adme-min" id="adme-min-0" step="any"
-                                        placeholder="—">
-                                    <label class="adme-range-label" for="adme-max-0">Max</label>
-                                    <input type="number" class="input-number adme-max" id="adme-max-0" step="any"
-                                        placeholder="—">
-                                </div>
-                                <span class="adme-model-name" title="">No model selected</span>
-                            </div>
-                        </div>
-                        <button type="button" class="btn btn-sm btn-outline" id="adme-add-entry"
-                            onclick="addAdmeEntry()">+ Add ADMET filter</button>
-                    </div>
-                </div>
-
-                <!-- Model Card -->
-                <div class="panel-section" id="model-card-section">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Model
-                    </h3>
-                    <div class="model-card-current">
-                        <span class="model-card-label">Current model:</span>
-                        <span class="model-card-name" id="model-card-name">—</span>
-                    </div>
-                    <div class="model-card-actions" id="model-card-actions">
-                        <button class="btn btn-sm btn-outline model-card-btn" id="model-load-btn"
-                            onclick="showLoadCheckpointList()">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                            </svg>
-                            Load
-                        </button>
-                        <button class="btn btn-sm btn-outline model-card-btn hidden" id="model-save-btn"
-                            onclick="expandSaveCheckpoint()">
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                                <polyline points="17 21 17 13 7 13 7 21" />
-                                <polyline points="7 3 7 8 15 8" />
-                            </svg>
-                            Save
-                        </button>
-                    </div>
-                    <!-- Inline save expansion -->
-                    <div id="model-save-expand" class="model-save-expand hidden">
-                        <label class="setting-label" for="model-save-name">Checkpoint name</label>
-                        <div class="model-save-row">
-                            <input type="text" id="model-save-name" class="input-text" placeholder="my_model_v1"
-                                maxlength="64" autocomplete="off">
-                            <button class="btn btn-sm btn-primary" id="model-save-confirm"
-                                onclick="confirmSaveCheckpoint()">Save</button>
-                        </div>
-                        <div id="model-save-status" class="model-save-status hidden"></div>
-                    </div>
-                    <!-- Inline load expansion -->
-                    <div id="model-load-expand" class="model-load-expand hidden">
-                        <div id="model-load-list" class="model-load-list"></div>
-                    </div>
-                </div>
-
-                <!-- Generate button -->
-                <div class="panel-section needs-inputs hidden">
-                    <button id="generate-btn" class="btn btn-primary btn-block" onclick="startGeneration()" disabled>
-                        <span class="btn-icon"></span> Generate Ligands
-                    </button>
-                    <div id="progress-container" class="hidden">
-                        <div class="progress-bar">
-                            <div class="progress-fill" id="progress-fill"></div>
-                        </div>
-                        <span class="progress-text" id="progress-text">Generating...</span>
-                    </div>
-                </div>
-            </aside>
-
-            <!-- Left-panel resize handle -->
-            <div class="panel-resize-handle panel-resize-handle-left" id="panel-resize-handle-left"></div>
-
             <!-- ===== CENTER: 3D VIEWER ===== -->
             <main class="viewer-container">
+                <!-- Row 1 — view tabs. These switch what fills the viewer
+                     pane's body; row 2 below then carries the active view's
+                     own controls. -->
+                <div class="view-tabs" id="view-tabs" role="tablist" aria-label="Viewer view">
+                    <button type="button" class="view-tab on" id="view-tab-3d" role="tab" aria-selected="true"
+                        aria-controls="viewer3d" onclick="selectViewerView('3d')">3D complex</button>
+                    <button type="button" class="view-tab" id="view-tab-chemspace" role="tab" aria-selected="false"
+                        aria-controls="chemspace-view" onclick="selectViewerView('chemspace')">Chemical space</button>
+                    <button type="button" class="view-tab" id="view-tab-propspace" role="tab" aria-selected="false"
+                        aria-controls="propspace-view" onclick="selectViewerView('propspace')">Property space</button>
+                    <button type="button" class="view-tab" id="view-tab-affinity" role="tab" aria-selected="false"
+                        aria-controls="affinity-view" onclick="selectViewerView('affinity')">Affinity</button>
+                </div>
+                <!-- Row 2 — the active view's controls. The 3D groups below
+                     are the "3D complex" set; the .view-ctl groups at the end
+                     belong to the analysis views and only one is ever shown. -->
                 <div class="viewer-toolbar">
                     <div class="toolbar-group sbdd-only">
                         <button class="toolbar-btn active sbdd-only" onclick="setViewMode('complex')" id="view-complex"
@@ -953,14 +308,14 @@
                     <div class="toolbar-sep sbdd-only"></div>
                     <div class="toolbar-group">
                         <button class="toolbar-btn" onclick="centerOnLigand()" title="Zoom to ligand">
-                            &#x2299; Focus Ligand
+                            Focus Ligand
                         </button>
                         <button class="toolbar-btn" onclick="toggleRefLigandVisibility()" id="btn-hide-ligand"
                             title="Hide/show reference ligand">
-                            &#x25CB; Hide Ligand
+                            Hide Ligand
                         </button>
                         <button class="toolbar-btn" onclick="resetView()" title="Reset camera to default orientation">
-                            &#x21BB; Reset
+                            Reset
                         </button>
                     </div>
                     <div class="toolbar-sep hidden" id="prior-cloud-sep"></div>
@@ -994,6 +349,25 @@
                             </svg> Explore
                         </button>
                     </div>
+
+                    <!-- Analysis-view controls. Hidden unless their view is
+                         the active one; setViewerView() owns the toggling. -->
+                    <div class="toolbar-group view-ctl hidden" id="chemspace-controls">
+                        <div class="method-toggle" id="chemspace-method-toggle">
+                            <button class="method-btn active" data-method="pca"
+                                onclick="switchChemSpaceMethod('pca')">PCA</button>
+                            <button class="method-btn" data-method="tsne"
+                                onclick="switchChemSpaceMethod('tsne')">t-SNE</button>
+                            <button class="method-btn" data-method="umap"
+                                onclick="switchChemSpaceMethod('umap')">UMAP</button>
+                        </div>
+                    </div>
+                    <div class="toolbar-group view-ctl hidden" id="propspace-controls">
+                        <span class="viewer-toolbar-note">Property distributions over the selected ligands</span>
+                    </div>
+                    <div class="toolbar-group view-ctl hidden" id="affinity-controls">
+                        <span class="viewer-toolbar-note">Predicted affinity over the selected ligands</span>
+                    </div>
                 </div>
                 <div id="viewer3d" class="viewer3d-canvas"></div>
                 <!-- Molstar iframe overlay (hidden by default) -->
@@ -1020,17 +394,16 @@
                     <div class="overlay-content">
                         <div class="overlay-icon">
                             <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
-                                <circle cx="32" cy="32" r="28" stroke="#c8b2dd" stroke-width="2" stroke-dasharray="6 4"
-                                    fill="none" />
-                                <text x="32" y="38" text-anchor="middle" fill="#9c8aac" font-size="22"
-                                    font-family="Inter, sans-serif" font-weight="300">3D</text>
+                                <circle cx="32" cy="32" r="28" style="stroke: var(--line)" stroke-width="1"
+                                    stroke-dasharray="6 4" fill="none" />
+                                <!-- ink-2 rather than ink-3: 22px/400 is below the WCAG large-text threshold. -->
+                                <text x="32" y="38" text-anchor="middle" style="fill: var(--ink-2)" font-size="22"
+                                    font-family="Archivo, sans-serif" font-weight="400">3D</text>
                             </svg>
                         </div>
                         <h3 id="viewer-overlay-title">Upload a Protein & Ligand</h3>
                         <p id="viewer-overlay-desc">Start by uploading a protein structure (PDB/CIF) and a ligand
-                            molecule (SDF/MOL) using the
-                            left
-                            panel.</p>
+                            molecule (SDF/MOL) in the <b>Set up run</b> panel.</p>
                     </div>
                 </div>
 
@@ -1056,11 +429,688 @@
                         <div id="mol-2d-props" class="mol-2d-props"></div>
                     </div>
                 </div>
+
+                <!-- ===== ANALYSIS VIEWS =====
+                     Siblings of #viewer3d in the pane's flex column: exactly
+                     one of them, or the 3D canvas, is in flow at a time. The
+                     3D context is only hidden, never torn down. -->
+                <section class="viewer-view hidden" id="chemspace-view" role="tabpanel"
+                    aria-labelledby="view-tab-chemspace">
+                    <div id="chemspace-loading" class="modal-loading hidden">
+                        <div class="spinner"></div>
+                        <span>Computing projection…</span>
+                    </div>
+                    <div id="chemspace-plot" class="chemspace-plot"></div>
+                </section>
+
+                <section class="viewer-view hidden" id="propspace-view" role="tabpanel"
+                    aria-labelledby="view-tab-propspace">
+                    <div id="propspace-loading" class="modal-loading hidden">
+                        <div class="spinner"></div>
+                        <span>Computing properties…</span>
+                    </div>
+                    <div id="propspace-grid" class="propspace-grid"></div>
+                </section>
+
+                <section class="viewer-view hidden" id="affinity-view" role="tabpanel"
+                    aria-labelledby="view-tab-affinity">
+                    <div id="affinity-loading" class="modal-loading hidden">
+                        <div class="spinner"></div>
+                        <span>Loading affinity data…</span>
+                    </div>
+                    <div id="affinity-ref-info" class="affinity-ref-info hidden"></div>
+                    <div id="affinity-plot-container" class="affinity-plot-container"></div>
+                </section>
             </main>
 
-            <!-- ===== RIGHT PANEL: RESULTS ===== -->
-            <div class="panel-resize-handle" id="panel-resize-handle"></div>
-            <aside class="panel panel-right" id="results-panel" aria-label="Results">
+            <!-- ===== RIGHT PANE — STATE 1: RUN SETUP ===== -->
+            <aside class="panel panel-left" id="setup-pane" aria-label="Run setup">
+                <!-- Overlay shown when the pane is locked post-generation -->
+                <div id="sidebar-lock-overlay" class="sidebar-lock-overlay hidden">
+                    <span>Select reference ligand to unlock controls</span>
+                </div>
+
+                <!-- ── Input files ── -->
+                <div class="panel-section" id="input-files-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Input Files
+                        </h3>
+                        <!-- RCSB fetch rides the section header so the two upload
+                             cells below can sit two-across. -->
+                        <div class="rcsb-section sbdd-only" id="rcsb-section">
+                            <span class="rcsb-title">Load from RCSB</span>
+                            <div class="rcsb-search-row">
+                                <input type="text" class="input-text" id="rcsb-pdb-input" placeholder="PDB ID"
+                                    title="4-character PDB ID, e.g. 5YEA" maxlength="4"
+                                    onkeydown="if(event.key==='Enter')document.getElementById('rcsb-fetch-btn').click()">
+                                <button class="btn-rcsb-search" id="rcsb-fetch-btn" onclick="fetchFromRCSB()">
+                                    Search PDB
+                                </button>
+                            </div>
+                            <div class="rcsb-success hidden" id="rcsb-success">
+                                <span class="check-icon">✓</span>
+                                <span id="rcsb-loaded-label"></span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Guidance, compacted to one line per workflow: the two-stage
+                         layout spends its vertical budget on controls, not prose. -->
+                    <p class="input-guidance sbdd-only" id="sbdd-guidance">
+                        <strong>Protein + ligand</strong> to locate the binding site, or a pre-cut
+                        <strong>protein pocket</strong> plus a heavy-atom count.
+                    </p>
+                    <p class="input-guidance lbdd-only hidden" id="lbdd-guidance">
+                        <strong>Reference molecule</strong> (SDF / MOL), a <strong>SMILES</strong> string, or
+                        <strong>from scratch</strong> with a heavy-atom count.
+                    </p>
+
+                    <!-- Kept for the .sbdd-only toggle contract. The section
+                         hairlines now carry the separation these two drew, so
+                         they are collapsed in CSS rather than removed. -->
+                    <hr class="db-loaders-divider sbdd-only" id="db-loaders-divider">
+                    <hr class="rcsb-divider sbdd-only" id="rcsb-divider">
+
+                    <!-- Two-across file cells (mockup A1, "Input files") -->
+                    <div class="file-grid">
+                        <!-- Protein upload (SBDD only) -->
+                        <div class="upload-group sbdd-only" id="protein-upload-group">
+                            <span class="upload-label">Protein Structure</span>
+                            <div class="upload-area" id="protein-upload-area">
+                                <input type="file" id="protein-file" accept=".pdb,.cif,.mmcif"
+                                    onchange="uploadProtein(this)" hidden>
+                                <div class="upload-placeholder" id="protein-placeholder">
+                                    <span class="upload-icon"></span>
+                                    <span>Drop PDB / CIF or <a class="browse-link"
+                                            onclick="document.getElementById('protein-file').click()">browse</a></span>
+                                </div>
+                                <div class="upload-success hidden" id="protein-success">
+                                    <span class="check-icon">✓</span>
+                                    <span id="protein-filename"></span>
+                                </div>
+                            </div>
+                            <!-- Pocket-only mode button (shown after protein upload, SBDD) -->
+                            <div id="pocket-only-toggle" class="pocket-only-toggle hidden">
+                                <button class="btn btn-sm btn-outline btn-pocket-only" id="pocket-only-btn"
+                                    onclick="enablePocketOnlyMode()">
+                                    Continue without ligand (pocket-only de novo)
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Ligand upload (both SBDD and LBDD) -->
+                        <div class="upload-group" id="ligand-upload-group">
+                            <span class="upload-label" id="ligand-upload-label">Ligand</span>
+                            <div class="upload-area" id="ligand-upload-area">
+                                <input type="file" id="ligand-file" accept=".sdf,.mol,.mol2,.pdb"
+                                    onchange="uploadLigand(this)" hidden>
+                                <div class="upload-placeholder" id="ligand-placeholder">
+                                    <span class="upload-icon"></span>
+                                    <span>Drop SDF / MOL or <a class="browse-link"
+                                            onclick="document.getElementById('ligand-file').click()">browse</a></span>
+                                </div>
+                                <div class="upload-success hidden" id="ligand-success">
+                                    <span class="check-icon">✓</span>
+                                    <span id="ligand-filename"></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Ligand info — one compact strip, not a stack of rows.
+                         The .info-row wrappers stay: app.js reaches the
+                         reference-affinity row with closest('.info-row'). -->
+                    <div id="ligand-info" class="info-card info-card-strip hidden">
+                        <div class="info-row info-row-wide">
+                            <span class="info-label">SMILES</span>
+                            <code class="info-value info-value-smiles" id="ligand-smiles" title="Click to expand"
+                                onclick="this.classList.toggle('expanded')"></code>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">Heavy atoms</span>
+                            <span class="info-value" id="ligand-heavy-atoms"></span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">Total atoms</span>
+                            <span class="info-value" id="ligand-total-atoms"></span>
+                        </div>
+                        <div class="info-row hidden">
+                            <span class="info-label">Ref. Affinity</span>
+                            <span class="info-value affinity-ref-badge" id="ligand-ref-affinity"></span>
+                        </div>
+                        <div class="info-row">
+                            <span class="info-label">Hydrogens</span>
+                            <span class="info-value">
+                                <button class="btn btn-xs btn-outline" id="btn-remove-hs" onclick="removeRefHydrogens()"
+                                    title="Remove hydrogens from reference ligand">Remove Hs</button>
+                                <button class="btn btn-xs btn-outline" id="btn-add-hs" onclick="addRefHydrogens()"
+                                    title="Add hydrogens to reference ligand">Add Hs</button>
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- SMILES input (LBDD only) -->
+                    <div class="upload-group lbdd-only hidden" id="smiles-input-group">
+                        <label class="upload-label" for="smiles-input">Or enter a SMILES string</label>
+                        <div class="smiles-input-row">
+                            <input type="text" id="smiles-input" class="input-text"
+                                placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O">
+                            <button class="btn btn-sm btn-primary" onclick="submitSmiles()" id="smiles-submit-btn">
+                                Generate 3D
+                            </button>
+                        </div>
+                        <div class="smiles-file-row" style="margin-top: var(--space-1);">
+                            <input type="file" id="smiles-file" accept=".smi,.txt" hidden
+                                onchange="uploadSmilesFile(this)">
+                            <button class="btn btn-xs btn-outline"
+                                onclick="document.getElementById('smiles-file').click()">
+                                Upload .smi / .txt
+                            </button>
+                            <span class="muted-text" id="smiles-file-name"></span>
+                        </div>
+                    </div>
+
+                    <!-- LBDD: Generate from scratch button (no reference) -->
+                    <div class="upload-group lbdd-only hidden" id="lbdd-scratch-group">
+                        <span class="upload-label">Or generate from scratch</span>
+                        <button class="btn btn-sm btn-outline btn-pocket-only" id="lbdd-scratch-btn"
+                            onclick="enableLbddScratchMode()">
+                            Generate without reference
+                        </button>
+                    </div>
+
+                    <!-- Conformer picker (LBDD, shown after SMILES → 3D) -->
+                    <div id="conformer-picker" class="conformer-picker hidden">
+                        <span class="upload-label">Select Conformer</span>
+                        <div id="conformer-grid" class="conformer-grid"></div>
+                    </div>
+                </div>
+
+                <!-- ── Generation mode: fixed 4×2 grid over a fixed-height
+                     parameter slot, so switching mode never moves the
+                     sections below it (mockup A1). ── -->
+                <div class="panel-section needs-inputs hidden" id="gen-mode-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Generation Mode
+                        </h3>
+                    </div>
+
+                    <div class="mode-selector">
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="denovo" checked
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">De Novo</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Generate a completely new ligand from scratch, without any substructure constraints.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="substructure_inpainting"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Substructure Inpainting</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Select specific atoms to be replaced while keeping the remaining substructure fixed.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="scaffold_hopping"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Scaffold Hopping</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Automatically detect and regenerate the molecular scaffold while preserving functional groups.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="scaffold_elaboration"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Scaffold Elaboration</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Regenerate functional groups while keeping the scaffold fixed.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="linker_inpainting"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Linker Inpainting</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Regenerate linker regions that connect molecular fragments.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="core_growing"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Core Growing</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Select a core substructure from the reference ligand and grow new atoms around it.">?</span>
+                        </label>
+                        <label class="mode-option">
+                            <input type="radio" name="gen-mode" value="fragment_growing"
+                                onchange="onModeChange(this.value)">
+                            <span class="mode-label">Fragment Growing</span>
+                            <span class="help-tooltip"
+                                data-tooltip="Grow additional atoms onto a provided molecular fragment.">?</span>
+                        </label>
+                    </div>
+
+                    <!-- Reserved parameter slot. Every mode's conditional
+                         controls are drawn into this one block; it keeps its
+                         label row so the region never looks empty. -->
+                    <div class="mode-slot">
+                        <span class="mode-slot-label">Mode parameters</span>
+                        <div class="mode-slot-body">
+                            <!-- Number of heavy atoms (de novo mode, both SBDD and LBDD) -->
+                            <div class="sub-options hidden" id="num-heavy-atoms-group">
+                                <label class="setting-label" for="num-heavy-atoms">Number of Heavy Atoms
+                                    <span class="help-tooltip"
+                                        data-tooltip="Specify the number of heavy atoms for de novo generation.">?</span>
+                                </label>
+                                <div class="num-heavy-atoms-row">
+                                    <input type="number" id="num-heavy-atoms" class="input-number" min="1" max="200" value=""
+                                        placeholder="e.g. 25" oninput="onNumHeavyAtomsChange()">
+                                    <span class="muted-text" id="num-heavy-atoms-hint"></span>
+                                </div>
+                            </div>
+
+                            <!-- Anisotropic prior (shown for applicable conditional modes) -->
+                            <div id="anisotropic-prior-opt" class="sub-options hidden">
+                                <label class="mode-option">
+                                    <input type="checkbox" id="anisotropic-prior-cb"
+                                        onchange="onAnisotropicPriorChange(this.checked)">
+                                    <span class="mode-label">Anisotropic prior</span>
+                                    <span class="help-tooltip"
+                                        data-tooltip="Use a directional (anisotropic) Gaussian prior instead of a spherical one. The prior cloud is elongated along the growth direction, which can improve generation quality for conditional modes. Requires a reference point cloud.">?</span>
+                                </label>
+                            </div>
+
+                            <!-- Ref-ligand CoM prior shift (shown for scaffold_hopping, scaffold_elaboration, linker_inpainting, core_growing) -->
+                            <div id="ref-ligand-com-prior-opt" class="sub-options hidden">
+                                <label class="mode-option">
+                                    <input type="checkbox" id="ref-ligand-com-prior-cb"
+                                        onchange="onRefLigandComPriorChange(this.checked)">
+                                    <span class="mode-label">Ref-ligand CoM prior</span>
+                                    <span class="help-tooltip"
+                                        data-tooltip="Shift the prior cloud center to the center of mass of the variable (to-be-generated) fragment of the reference ligand. Useful for conditional modes where the generated part should roughly align with the original variable region.">?</span>
+                                </label>
+                            </div>
+
+                            <!-- Fragment Growing extra options (hidden by default) -->
+                            <div id="fragment-growing-opts" class="sub-options hidden">
+                                <div class="setting-group">
+                                    <label class="setting-label" for="grow-size">Grow size
+                                        <span class="help-tooltip"
+                                            data-tooltip="Number of heavy atoms to generate additionally on top of the input fragment. Required for fragment growing.">?</span>
+                                    </label>
+                                    <input type="number" id="grow-size" min="1" max="50" value="5" class="input-number"
+                                        oninput="onGrowSizeChange()">
+                                </div>
+                                <div class="setting-group">
+                                    <label class="setting-label" for="prior-center-file">Prior center file
+                                        <span class="help-tooltip"
+                                            data-tooltip="Optional XYZ file specifying the center of the growing region. The center of mass of all coordinates in the file will be used to bias where new atoms are placed.">?</span>
+                                    </label>
+                                    <div class="file-pick-wrapper">
+                                        <input type="file" id="prior-center-file" accept=".xyz" hidden
+                                            onchange="onPriorCenterFileChange(this)">
+                                        <button class="btn btn-sm btn-outline"
+                                            onclick="document.getElementById('prior-center-file').click()">Choose file</button>
+                                        <span class="file-pick-name" id="prior-center-filename"></span>
+                                    </div>
+                                </div>
+                                <div class="setting-group">
+                                    <span class="setting-label">Place prior cloud
+                                        <span class="help-tooltip"
+                                            data-tooltip="Visually position the prior point cloud in the 3D viewer. Click to place the center, then drag to adjust. Hold Shift and drag to reposition. Normal rotation/zoom works when not holding Shift.">?</span>
+                                    </span>
+                                    <button class="btn btn-sm btn-outline" id="place-prior-btn"
+                                        onclick="togglePriorPlacement()">
+                                        <span id="place-prior-icon"></span> Place
+                                    </button>
+                                    <button class="btn btn-sm btn-outline hidden" id="reset-prior-pos-btn"
+                                        onclick="resetPriorPosition()"
+                                        title="Reset to default position (ligand center of mass)">↺ Reset</button>
+                                    <span class="muted-text" id="prior-coords-display"></span>
+                                </div>
+                            </div>
+
+                            <!-- Core Growing extra options (hidden by default) -->
+                            <div id="core-growing-opts" class="sub-options hidden">
+                                <div class="setting-group">
+                                    <label class="setting-label" for="ring-system-index">Ring system
+                                        <span class="help-tooltip"
+                                            data-tooltip="Which ring system to use as the core. The molecule may contain multiple separate ring systems. Index 0 is the first (largest) ring system.">?</span>
+                                    </label>
+                                    <select id="ring-system-index" class="select-input"
+                                        onchange="onRingSystemIndexChange(this.value)">
+                                        <option value="0">Ring system 0</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ── Atom selection (modes that take a manual mask) ── -->
+                <div class="panel-section hidden" id="atom-selection-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Atom Selection
+                        </h3>
+                        <div class="atom-selection-controls">
+                            <button class="btn btn-sm btn-outline" onclick="clearSelection()"
+                                title="Deselect all atoms (no inpainting)">
+                                Clear All
+                            </button>
+                            <button class="btn btn-sm btn-outline" onclick="selectAllAtoms()"
+                                title="Mark all atoms for replacement">
+                                Select All
+                            </button>
+                            <button class="btn btn-sm btn-outline" onclick="selectHeavyAtoms()"
+                                title="Select heavy atoms only">
+                                Heavy Atoms
+                            </button>
+                        </div>
+                    </div>
+                    <p class="section-desc"><b>Shift+click</b> or <b>Shift+drag</b> atoms in the viewer to mark them
+                        for replacement (<b style="color: var(--selected-viewer)">violet</b>); the rest stay fixed.</p>
+
+                    <div id="selected-atoms-list" class="selected-atoms-container">
+                        <span class="muted-text">No atoms marked for replacement</span>
+                    </div>
+
+                </div>
+
+                <!-- ── Generation settings: three-column field rows ── -->
+                <div class="panel-section needs-inputs hidden" id="gen-settings-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Generation Settings
+                        </h3>
+                        <span class="section-hint">samples set in the action bar</span>
+                    </div>
+
+                    <div class="field-grid">
+                        <div class="setting-group-stacked">
+                            <label class="setting-label" for="batch-size">Batch size</label>
+                            <div class="slider-row">
+                                <input type="range" id="batch-size" min="1" max="100" value="25" class="slider"
+                                    oninput="document.getElementById('batch-size-val').textContent = this.value">
+                                <span class="setting-value" id="batch-size-val">25</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-group-stacked">
+                            <label class="setting-label" for="integration-steps">Integration steps</label>
+                            <div class="slider-row">
+                                <input type="range" id="integration-steps" min="20" max="200" step="10" value="100"
+                                    class="slider" oninput="document.getElementById('steps-val').textContent = this.value">
+                                <span class="setting-value" id="steps-val">100</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-group-stacked sbdd-only" id="pocket-cutoff-group">
+                            <label class="setting-label" for="pocket-cutoff">Pocket cutoff (Å)</label>
+                            <div class="slider-row">
+                                <input type="range" id="pocket-cutoff" min="3" max="12" step="0.5" value="6" class="slider"
+                                    oninput="document.getElementById('cutoff-val').textContent = this.value">
+                                <span class="setting-value" id="cutoff-val">6.0</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-group-stacked">
+                            <label class="setting-label" for="gen-seed">Random seed
+                                <span class="help-tooltip"
+                                    data-tooltip="Random seed for reproducibility. Change this to get different generation results.">?</span>
+                            </label>
+                            <input type="number" id="gen-seed" class="input-number" value="42" min="0" max="999999"
+                                step="1">
+                        </div>
+
+                        <div class="setting-group-stacked sub-option-inline" id="noise-scale-group">
+                            <label class="setting-label" for="noise-scale">Coord. noise scale</label>
+                            <div class="slider-row">
+                                <input type="range" id="noise-scale" min="0" max="1" step="0.05" value="0.1" class="slider"
+                                    oninput="document.getElementById('noise-scale-val').textContent = this.value">
+                                <span class="setting-value" id="noise-scale-val">0.1</span>
+                            </div>
+                        </div>
+
+                        <div class="field-checks">
+                            <div class="setting-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="add-noise" checked>
+                                    <span>Add noise</span>
+                                    <span class="help-tooltip"
+                                        data-tooltip="Add Gaussian noise to initial coordinates during sampling. Higher values increase diversity but may reduce quality.">?</span>
+                                </label>
+                            </div>
+                            <div class="setting-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="sample-mol-sizes">
+                                    <span>Sample mol sizes</span>
+                                    <span class="help-tooltip"
+                                        data-tooltip="Sample molecule sizes within ±10% of the reference ligand size (or grow_size if fragment growing is enabled).">?</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ── Filtering & post-processing: two-column checkbox list
+                     with the inline values on their own rows ── -->
+                <div class="panel-section needs-inputs hidden" id="filtering-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Filtering &amp; Post-Processing
+                        </h3>
+                        <span class="section-hint">applied in order</span>
+                    </div>
+
+                    <div class="filter-grid">
+                        <div class="setting-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="filter-valid-unique" checked>
+                                <span>Filter valid &amp; unique</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Remove invalid molecules and duplicates from the generated set.">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group sbdd-only" id="opt-full-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="optimize-gen-ligs">
+                                <span>Optimize ligands (full)</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Protonate and optimize all generated ligands in-pocket using force-field minimization. Reports RMSD and strain.">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="filter-cond-substructure">
+                                <span>Filter substructure</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="In inpainting/conditional modes, enforce that fixed substructures are preserved exactly (no modifications to the fixed part). Recommended for scaffold, functional group, linker, and core modes.">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group sbdd-only" id="opt-hs-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="optimize-gen-ligs-hs">
+                                <span>Optimize ligand Hs only</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Protonate generated ligands and only optimize hydrogen positions in-pocket.">?</span>
+                            </label>
+                        </div>
+
+                        <!-- Diversity + its threshold share one cell, so the
+                             value reads inline with the switch it belongs to. -->
+                        <div class="filter-cell">
+                            <div class="setting-group">
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="filter-diversity" checked>
+                                    <span>Filter diversity</span>
+                                    <span class="help-tooltip"
+                                        data-tooltip="Remove molecules that are too similar to each other (Tanimoto fingerprint threshold).">?</span>
+                                </label>
+                            </div>
+                            <div class="setting-group-stacked sub-option-inline" id="diversity-threshold-group">
+                                <label class="setting-label" for="diversity-threshold">Threshold</label>
+                                <div class="slider-row">
+                                    <input type="range" id="diversity-threshold" min="0.1" max="1.0" step="0.05" value="0.8"
+                                        class="slider" oninput="document.getElementById('div-thresh-val').textContent = this.value">
+                                    <span class="setting-value" id="div-thresh-val">0.8</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="setting-group sbdd-only" id="pb-valid-calc-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="calculate-pb-valid">
+                                <span>Calculate PB validity</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Calculate PoseBusters validity for all generated molecules. Reports mean and std.">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="filter-properties">
+                                <span>Filter by properties</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Filter generated molecules by RDKit molecular properties. When enabled, only molecules within the specified property ranges will be kept. Defaults are ±20% of the reference ligand.">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group sbdd-only" id="pb-valid-filter-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="filter-pb-valid">
+                                <span>Filter PB-valid only</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Keep only PoseBusters-valid molecules (implies calculating PB validity).">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="filter-adme">
+                                <span>ADMET model filter</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Upload a pre-trained ADMET model to filter generated molecules by predicted ADMET properties (e.g., clearance, hERG liability).">?</span>
+                            </label>
+                        </div>
+
+                        <div class="setting-group">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="calculate-strain">
+                                <span>Calculate strain energies</span>
+                                <span class="help-tooltip"
+                                    data-tooltip="Calculate internal strain energies for all generated molecules.">?</span>
+                            </label>
+                        </div>
+
+                        <!-- LBDD optimization method -->
+                        <div class="setting-group lbdd-only hidden" id="lbdd-opt-group">
+                            <label class="setting-label" for="lbdd-optimize-method">Optimization
+                                <span class="help-tooltip"
+                                    data-tooltip="Post-generation optimization method. RDKit uses MMFF force-field; xTB uses semi-empirical quantum mechanics.">?</span>
+                            </label>
+                            <select id="lbdd-optimize-method" class="select-input">
+                                <option value="none">None</option>
+                                <option value="rdkit">RDKit (MMFF)</option>
+                                <option value="xtb">xTB</option>
+                            </select>
+                        </div>
+
+                        <!-- The two expandable lists span the full grid width. -->
+                        <div id="property-filter-panel" class="prop-filter-panel hidden">
+                            <div id="property-filter-list" class="prop-filter-list">
+                                <!-- Dynamically populated by JS when ref properties are available -->
+                                <div class="prop-filter-placeholder">
+                                    Upload a reference ligand to configure property ranges.
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="adme-filter-panel" class="prop-filter-panel hidden">
+                            <div id="adme-filter-entries" class="adme-filter-entries">
+                                <div class="adme-entry" id="adme-entry-0">
+                                    <div class="adme-entry-row">
+                                        <input type="text" class="input-text adme-name" placeholder="Property name"
+                                            title="Name for this ADMET property (e.g. clearance, hERG)">
+                                        <label class="btn btn-sm btn-outline adme-upload-btn">
+                                            <span>Upload Model</span>
+                                            <input type="file" class="adme-model-file"
+                                                accept=".pt,.pth,.pkl,.joblib,.ckpt,.onnx,.bin" hidden>
+                                        </label>
+                                        <button type="button" class="btn btn-sm btn-outline"
+                                            onclick="this.closest('.adme-entry').remove()"
+                                            title="Remove this filter">✕</button>
+                                    </div>
+                                    <div class="adme-entry-row">
+                                        <label class="adme-range-label" for="adme-min-0">Min</label>
+                                        <input type="number" class="input-number adme-min" id="adme-min-0" step="any"
+                                            placeholder="—">
+                                        <label class="adme-range-label" for="adme-max-0">Max</label>
+                                        <input type="number" class="input-number adme-max" id="adme-max-0" step="any"
+                                            placeholder="—">
+                                    </div>
+                                    <span class="adme-model-name" title="">No model selected</span>
+                                </div>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline" id="adme-add-entry"
+                                onclick="addAdmeEntry()">+ Add ADMET filter</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- ── Model: one line in the section header ── -->
+                <div class="panel-section" id="model-card-section">
+                    <div class="section-head">
+                        <h3 class="section-title">
+                            <span class="section-icon"></span> Model
+                        </h3>
+                        <div class="model-card-current">
+                            <span class="model-card-label">Current model:</span>
+                            <span class="model-card-name" id="model-card-name">—</span>
+                        </div>
+                        <div class="model-card-actions" id="model-card-actions">
+                            <button class="btn btn-sm btn-outline model-card-btn" id="model-load-btn"
+                                onclick="showLoadCheckpointList()">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                                </svg>
+                                Load
+                            </button>
+                            <button class="btn btn-sm btn-outline model-card-btn hidden" id="model-save-btn"
+                                onclick="expandSaveCheckpoint()">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                                    <polyline points="17 21 17 13 7 13 7 21" />
+                                    <polyline points="7 3 7 8 15 8" />
+                                </svg>
+                                Save
+                            </button>
+                        </div>
+                    </div>
+                    <!-- Inline save expansion -->
+                    <div id="model-save-expand" class="model-save-expand hidden">
+                        <label class="setting-label" for="model-save-name">Checkpoint name</label>
+                        <div class="model-save-row">
+                            <input type="text" id="model-save-name" class="input-text" placeholder="my_model_v1"
+                                maxlength="64" autocomplete="off">
+                            <button class="btn btn-sm btn-primary" id="model-save-confirm"
+                                onclick="confirmSaveCheckpoint()">Save</button>
+                        </div>
+                        <div id="model-save-status" class="model-save-status hidden"></div>
+                    </div>
+                    <!-- Inline load expansion -->
+                    <div id="model-load-expand" class="model-load-expand hidden">
+                        <div id="model-load-list" class="model-load-list"></div>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- ===== RIGHT PANE — STATE 2: RESULTS ===== -->
+            <aside class="panel panel-right hidden" id="results-panel" aria-label="Results">
 
                 <!-- Section 0a: Original Ligand (shown after reference swap) -->
                 <div id="original-ligand-card-section" class="panel-section hidden">
@@ -1255,12 +1305,47 @@
                     <div id="metrics-log" class="metrics-log"></div>
                 </div>
             </aside>
+        </div><!-- end .main-container -->
+
+        <!-- ===== STICKY ACTION BAR =====
+             Lives outside the two pane states, so the Samples field and the
+             primary action are reachable from both "Set up run" and
+             "Results" — "Generate N more" needs no switch back. -->
+        <div class="actionbar" id="actionbar">
+            <div class="actionbar-field">
+                <label class="actionbar-field-label" for="n-samples">Samples</label>
+                <input type="range" id="n-samples" min="10" max="1000" step="10" value="100" class="slider"
+                    oninput="document.getElementById('n-samples-val').textContent = this.value">
+                <span class="setting-value" id="n-samples-val">100</span>
+            </div>
+            <span class="actionbar-rule"></span>
+            <p class="actionbar-summary" id="actionbar-summary">De novo &middot; 100 samples &middot; seed 42</p>
+            <div id="progress-container" class="hidden">
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <span class="progress-text" id="progress-text">Generating...</span>
+            </div>
+            <span class="actionbar-spacer"></span>
+            <button class="btn btn-sm btn-outline actionbar-secondary" id="load-session-btn"
+                onclick="document.getElementById('main-session-file').click()" title="Load a saved session file">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                    stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+                </svg>
+                Load session
+            </button>
+            <input type="file" id="main-session-file" accept=".json" class="hidden">
+            <button id="generate-btn" class="btn btn-primary actionbar-primary" onclick="startGeneration()" disabled>
+                <span class="btn-icon"></span> Generate Ligands
+            </button>
         </div>
 
-        <!-- ===== FOOTER ===== -->
-        <footer class="footer">
-            <span>© FLOWR — Flow Matching for Structure-Aware Ligand Generation</span>
-        </footer>
+        <!-- The footer strip is gone: the action bar above is the workbench's
+             bottom chrome, and the 32px the copyright line took is vertical
+             budget the setup pane needs to fit without scrolling. The
+             FLOWR.ui attribution (LICENSE clause 4) now lives in the
+             landing page's footer text, not here. -->
 
     </div><!-- end #main-app -->
 
@@ -1293,7 +1378,7 @@
                 <div class="info-row">
                     <label class="info-label" for="al-ckpt-select">Base Model</label>
                     <select id="al-ckpt-select" class="info-value"
-                        style="width: 170px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl); cursor: pointer;">
+                        style="width: 170px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); color: var(--ink); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl); cursor: pointer;">
                         <option value="">Loading…</option>
                     </select>
                 </div>
@@ -1304,23 +1389,23 @@
                 <div class="info-row">
                     <label class="info-label" for="al-epochs-input">Epochs</label>
                     <input type="number" id="al-epochs-input" class="info-value" min="1" max="100" step="1" value="2"
-                        style="width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
+                        style="width: 52px; text-align: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); color: var(--ink); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
                 </div>
                 <div class="info-row">
                     <label class="info-label" for="al-lr-input">Learning Rate</label>
                     <input type="text" id="al-lr-input" class="info-value" value="5e-4"
-                        style="width: 64px; text-align: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
+                        style="width: 64px; text-align: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); color: var(--ink); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
                 </div>
                 <div class="info-row">
                     <label class="info-label" for="al-batch-cost-input">Batch Size</label>
                     <input type="number" id="al-batch-cost-input" class="info-value" min="1" max="32" step="1" value="4"
-                        style="width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
+                        style="width: 52px; text-align: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); color: var(--ink); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
                 </div>
                 <div class="info-row">
                     <label class="info-label" for="al-acc-batches-input">Grad. Accum. Steps</label>
                     <input type="number" id="al-acc-batches-input" class="info-value" min="1" max="32" step="1"
                         value="2"
-                        style="width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
+                        style="width: 52px; text-align: center; border: 1px solid var(--line); border-radius: var(--radius); background: var(--ground); color: var(--ink); padding: var(--space-0-5) var(--space-1); font-size: var(--text-xl);">
                 </div>
             </div>
 
@@ -1346,27 +1431,27 @@
                 <div class="al-molecule-spinner">
                     <svg viewBox="0 0 80 80" width="72" height="72" class="al-molecule-svg">
                         <!-- Bonds -->
-                        <line x1="40" y1="40" x2="40" y2="14" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="40" y2="14" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
-                        <line x1="40" y1="40" x2="62" y2="27" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="62" y2="27" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
-                        <line x1="40" y1="40" x2="62" y2="53" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="62" y2="53" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
-                        <line x1="40" y1="40" x2="40" y2="66" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="40" y2="66" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
-                        <line x1="40" y1="40" x2="18" y2="53" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="18" y2="53" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
-                        <line x1="40" y1="40" x2="18" y2="27" stroke="var(--lavender-dark)" stroke-width="2"
+                        <line x1="40" y1="40" x2="18" y2="27" stroke="var(--accent)" stroke-width="2"
                             opacity="0.5" />
                         <!-- Outer atoms -->
-                        <circle cx="40" cy="14" r="5" fill="var(--lavender)" opacity="0.7" />
-                        <circle cx="62" cy="27" r="4" fill="var(--chartreuse)" opacity="0.7" />
-                        <circle cx="62" cy="53" r="5" fill="var(--lavender)" opacity="0.7" />
-                        <circle cx="40" cy="66" r="4" fill="var(--chartreuse)" opacity="0.7" />
-                        <circle cx="18" cy="53" r="5" fill="var(--lavender)" opacity="0.7" />
-                        <circle cx="18" cy="27" r="4" fill="var(--chartreuse)" opacity="0.7" />
+                        <circle cx="40" cy="14" r="5" fill="var(--accent)" opacity="0.7" />
+                        <circle cx="62" cy="27" r="4" fill="var(--accent)" opacity="0.7" />
+                        <circle cx="62" cy="53" r="5" fill="var(--accent)" opacity="0.7" />
+                        <circle cx="40" cy="66" r="4" fill="var(--accent)" opacity="0.7" />
+                        <circle cx="18" cy="53" r="5" fill="var(--accent)" opacity="0.7" />
+                        <circle cx="18" cy="27" r="4" fill="var(--accent)" opacity="0.7" />
                         <!-- Center atom -->
-                        <circle cx="40" cy="40" r="7" fill="var(--lavender-deeper)" opacity="0.8" />
+                        <circle cx="40" cy="40" r="7" fill="var(--accent-ink)" opacity="0.8" />
                     </svg>
                 </div>
 
@@ -1404,7 +1489,7 @@
 
             <div id="al-progress-cancelled" style="display: none; text-align: center;">
                 <p class="al-card-subtitle" style="margin-bottom: var(--space-2);"><strong>Finetuning Cancelled</strong></p>
-                <p style="color: var(--text-muted); font-size: var(--text-md); margin-bottom: var(--space-5);">
+                <p style="color: var(--ink-2); font-size: var(--text-md); margin-bottom: var(--space-5);">
                     LoRA finetuning was cancelled. No model changes were applied.
                 </p>
                 <button class="btn btn-sm btn-outline" onclick="closeActiveLearningDone()" style="padding: var(--space-2) var(--space-8);">
@@ -1414,7 +1499,7 @@
 
             <div id="al-progress-done" style="display: none; text-align: center;">
                 <p class="al-card-subtitle" style="margin-bottom: var(--space-2);"><strong>LoRA Finetuning Complete</strong></p>
-                <p style="color: var(--text-muted); font-size: var(--text-md); margin-bottom: var(--space-5);">
+                <p style="color: var(--ink-2); font-size: var(--text-md); margin-bottom: var(--space-5);">
                     Finetuned model active for next generations.<br>
                     <span style="font-size: var(--text-sm);">Use the <strong>Save</strong> button in the Model panel to persist
                         this checkpoint.</span>
@@ -1425,9 +1510,9 @@
             </div>
 
             <div id="al-progress-error" style="display: none; text-align: center;">
-                <p class="al-card-subtitle" style="margin-bottom: var(--space-2); color: var(--error);"><strong>Finetuning
+                <p class="al-card-subtitle" style="margin-bottom: var(--space-2); color: var(--danger);"><strong>Finetuning
                         Failed</strong></p>
-                <p id="al-error-message" style="color: var(--text-muted); font-size: var(--text-md); margin-bottom: var(--space-5);"></p>
+                <p id="al-error-message" style="color: var(--ink-2); font-size: var(--text-md); margin-bottom: var(--space-5);"></p>
                 <button class="btn btn-sm btn-outline" onclick="closeActiveLearningDone()" style="padding: var(--space-2) var(--space-8);">
                     Close
                 </button>
@@ -1435,68 +1520,11 @@
         </div>
     </div>
 
-    <!-- ===== CHEMICAL SPACE MODAL ===== -->
-    <div id="chemspace-modal" class="modal-overlay hidden">
-        <div class="modal-content modal-lg">
-            <div class="modal-header">
-                <h2 class="modal-title">Chemical Space</h2>
-                <div class="method-toggle" id="chemspace-method-toggle">
-                    <button class="method-btn active" data-method="pca"
-                        onclick="switchChemSpaceMethod('pca')">PCA</button>
-                    <button class="method-btn" data-method="tsne" onclick="switchChemSpaceMethod('tsne')">t-SNE</button>
-                    <button class="method-btn" data-method="umap" onclick="switchChemSpaceMethod('umap')">UMAP</button>
-                </div>
-                <button class="modal-close" onclick="closeModal('chemspace-modal')">✕</button>
-            </div>
-            <div class="modal-body">
-                <div id="chemspace-loading" class="modal-loading hidden">
-                    <div class="spinner"></div>
-                    <span>Computing projection…</span>
-                </div>
-                <div id="chemspace-plot" class="chemspace-plot"></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===== PROPERTY SPACE MODAL ===== -->
-    <div id="propspace-modal" class="modal-overlay hidden">
-        <div class="modal-content modal-xl">
-            <div class="modal-header">
-                <h2 class="modal-title">Property Space</h2>
-                <button class="modal-close" onclick="closeModal('propspace-modal')">✕</button>
-            </div>
-            <div class="modal-body">
-                <div id="propspace-loading" class="modal-loading hidden">
-                    <div class="spinner"></div>
-                    <span>Computing properties…</span>
-                </div>
-                <div id="propspace-grid" class="propspace-grid"></div>
-            </div>
-        </div>
-    </div>
-
-    <!-- ===== AFFINITY DISTRIBUTION MODAL ===== -->
-    <div id="affinity-modal" class="modal-overlay hidden">
-        <div class="modal-content modal-lg">
-            <div class="modal-header">
-                <h2 class="modal-title">Predicted Affinity Distribution</h2>
-                <button class="modal-close" onclick="closeModal('affinity-modal')">✕</button>
-            </div>
-            <div class="modal-body">
-                <div id="affinity-loading" class="modal-loading hidden">
-                    <div class="spinner"></div>
-                    <span>Loading affinity data…</span>
-                </div>
-                <div id="affinity-ref-info" class="affinity-ref-info hidden"></div>
-                <div id="affinity-plot-container" class="affinity-plot-container"></div>
-            </div>
-        </div>
-    </div>
-
-
+    <!-- The chemical-space, property-space and affinity views are no longer
+         modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/app.js?v=20260626b"></script>
+    <script src="/static/app.js?v=20261203-priism3"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');
@@ -1511,10 +1539,82 @@
                 ligArea.addEventListener('dragover', function (e) { e.preventDefault(); });
                 ligArea.addEventListener('dragleave', function () { ligArea.classList.remove('drag-over'); });
             }
-            ['clear-confirm-modal', 'al-explain-modal', 'chemspace-modal', 'propspace-modal', 'affinity-modal'].forEach(function (id) {
+            ['clear-confirm-modal', 'al-explain-modal'].forEach(function (id) {
                 var el = document.getElementById(id);
                 if (el) el.addEventListener('click', function (e) { onModalOverlayClick(e, id); });
             });
+        })();
+
+        // ── Action-bar run summary + results tab counter ──────────────────
+        // Both are derived from the DOM on change, so app.js needs no hooks:
+        // the summary reads the setup controls, the counter watches the
+        // rendered result cards.
+        (function () {
+            var MODE_NAMES = {
+                denovo: 'De novo',
+                substructure_inpainting: 'Substructure inpainting',
+                scaffold_hopping: 'Scaffold hopping',
+                scaffold_elaboration: 'Scaffold elaboration',
+                linker_inpainting: 'Linker inpainting',
+                core_growing: 'Core growing',
+                fragment_growing: 'Fragment growing'
+            };
+
+            function updateRunSummary() {
+                var out = document.getElementById('actionbar-summary');
+                if (!out) return;
+                var mode = document.querySelector('input[name="gen-mode"]:checked');
+                var parts = [MODE_NAMES[mode && mode.value] || 'De novo'];
+
+                var n = document.getElementById('n-samples');
+                if (n) parts.push(n.value + ' samples');
+
+                var steps = document.getElementById('integration-steps');
+                if (steps) parts.push(steps.value + ' steps');
+
+                var picked = document.querySelectorAll('#selected-atoms-list .atom-chip').length;
+                if (picked) parts.push(picked + ' atoms variable');
+
+                var seed = document.getElementById('gen-seed');
+                if (seed && seed.value !== '') parts.push('seed ' + seed.value);
+
+                out.textContent = parts.join(' · ');
+            }
+
+            function updateResultsCount() {
+                var out = document.getElementById('stage-results-count');
+                if (!out) return;
+                var n = document.querySelectorAll(
+                    '#results-list .result-card:not(.result-card-prev)'
+                ).length;
+                out.textContent = n ? String(n) : '—';
+            }
+
+            var container = document.querySelector('.main-container');
+            if (container) {
+                container.addEventListener('change', updateRunSummary);
+                container.addEventListener('input', updateRunSummary);
+            }
+            var bar = document.getElementById('actionbar');
+            if (bar) bar.addEventListener('input', updateRunSummary);
+
+            var selList = document.getElementById('selected-atoms-list');
+            var resList = document.getElementById('results-list');
+            if (window.MutationObserver) {
+                if (selList) new MutationObserver(updateRunSummary)
+                    .observe(selList, { childList: true, subtree: true });
+                if (resList) new MutationObserver(updateResultsCount)
+                    .observe(resList, { childList: true, subtree: true });
+            }
+
+            // The Generate -> Results switch lives in startGeneration()
+            // (app.js): a click listener here could not tell Generate from Cancel.
+            // Exposed so programmatic changes (reset, session restore, slider
+            // setters that fire no events) can refresh the summary.
+            window.updateRunSummary = updateRunSummary;
+
+            updateRunSummary();
+            updateResultsCount();
         })();
     </script>
 

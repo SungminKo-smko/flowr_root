@@ -1,6 +1,16 @@
 /* ==========================================================================
-   FLOWR Visualization – Stylesheet
-   Palette: #DFC6F6 (lavender) · #D5D653 (chartreuse) · #785E01 (amber)
+   PRIISM Visualization – Stylesheet
+   PRIISM design system: cool instrument greys on #EEF1F4, accent blue
+   #2F45D3, danger red #C42B1C — both taken verbatim from the PRIISM
+   reference system, NOT from CPK (Jmol nitrogen is #3050F8, oxygen #FF0D0D).
+   CAUTION: --accent #2F45D3 is close enough to CPK nitrogen #3050F8 that
+   accent-coloured chrome floating over a molecular scene can be misread as
+   an atom colour. Anything that overlays the 3D viewer and is *not* an atom
+   should use ink/line greys, --selected-viewer or --kept-viewer, not --accent.
+   Light theme only.
+   Separation is 1px hairlines — no shadows, no glows, no decorative
+   gradients. One radius (5px). Archivo (UI, with font-stretch as a
+   deliberate device) + IBM Plex Mono (data).
    ========================================================================== */
 
 dialog {
@@ -15,84 +25,101 @@ dialog {
 }
 
 :root {
-    /* ── Core palette ── */
-    --lavender: #DFC6F6;
-    --lavender-light: #efe2fa;
-    --lavender-dark: #9c8aac;
-    --lavender-deeper: #6f637b;
-    --lavender-deep: #423b49;
-    --lavender-bg: #f3ecfa;
-    --lavender-glow: rgba(223, 198, 246, 0.12);
+    /* ── PRIISM primitives (verbatim from the PRIISM design system) ── */
+    --ground: #EEF1F4;
+    --surface: #FFFFFF;
+    --ink: #18212C;
+    --ink-2: #52606F;
+    --ink-3: #8592A1;
+    --line: #D5DBE3;
+    --accent: #2F45D3;
+    --accent-ink: #2335A8;
+    --accent-tint: #E9ECFC;
+    --danger: #C42B1C;
+    --danger-tint: #FBECEA;
 
-    --chartreuse: #D5D653;
-    --chartreuse-light: #e5e697;
-    --chartreuse-dark: #aaab42;
-    --chartreuse-deep: #7f8031;
-    --chartreuse-bg: rgba(213, 214, 83, 0.10);
-    --chartreuse-glow: rgba(213, 214, 83, 0.18);
+    /* ── Derived semantics ──
+       PRIISM ships only accent + danger. Success and warning are derived in
+       the same idiom: matched to the accent/danger lightness (L* ≈ 40) and
+       held to a low chroma, so they read as instrument labels rather than
+       traffic lights. Success is a cool slate-teal (never a saturated green);
+       warning is a dim bronze. Both clear 4.5:1 on --surface. */
+    --success: #1C6B5E;
+    --success-tint: #E6F0EE;
+    --warning: #7E6117;
+    --warning-tint: #F3EFE4;
 
-    --amber: #785E01;
-    --amber-light: #ae9e66;
-    --amber-tint: #c9be99;
-    --amber-dark: #544100;
-    --amber-glow: rgba(120, 94, 1, 0.18);
+    /* Reference/original-ligand marker. Same bronze ink as --warning, but a
+       separate semantic on purpose: the Original-ligand card band and its
+       chart series are a *reference*, not a problem state, and must not wear
+       the app's warning marker. --warning is now only for warnings (toasts).
+       The two may diverge later; nothing reads one for the other. */
+    --reference: #7E6117;
 
-    /* ── Surfaces ── */
-    --bg-primary: #E9E3DC;
-    --bg-secondary: rgba(233, 227, 220, 0.92);
-    --bg-card: rgba(255, 255, 255, 0.65);
-    --bg-elevated: rgba(255, 255, 255, 0.55);
-    --bg-input: rgba(255, 255, 255, 0.50);
-    --border: rgba(120, 94, 1, 0.15);
-    --border-hover: rgba(120, 94, 1, 0.30);
+    /* Atom/ligand selection highlight. Functional, not decorative: it labels
+       user-picked atoms and must stay separable from --accent in the 3D
+       viewer, so it is a violet at the same lightness rather than a blue.
+       --selected drives the DOM (chips, borders, swatch text) where it has to
+       clear 4.5:1 on --surface. */
+    --selected: #7A3FA8;
+    --selected-tint: #F2EBF8;
 
-    /* Warm surface ramp (brightest → page base; --bg-primary #E9E3DC is the deepest step) */
-    --surface-bright: #F7F3ED;
-    --surface-card: #F2EDE5;
-    --surface-inset: #EFE9E2;
+    /* ── 3D-viewer atom markers ──
+       Single source of truth shared with app.js (read there via _cssVar), so
+       a legend can never drift from what the viewer actually draws.
 
-    /* ── Text ── */
-    --text-primary: #2c2731;
-    --text-secondary: #594f62;
-    --text-muted: #645773;
+       --selected-viewer: atoms the user picked / to be regenerated. Same hue
+       as --selected with chroma and lightness raised, because the marker is a
+       translucent sphere pair (inner 0.30, outer wireframe 0.55): --selected
+       itself composites to a near-neutral grey-lavender over --ground and
+       falls to ~1.17:1 against CPK nitrogen #3050F8.
 
-    /* ── Semantic ── */
-    --accent: #9c8aac;
-    --accent-hover: #DFC6F6;
-    --accent-glow: rgba(223, 198, 246, 0.18);
-    --success: #7f8031;
-    --success-bg: rgba(213, 214, 83, 0.15);
-    --warning: #785E01;
-    --error: #cc3333;
+       --kept-viewer: atoms held fixed. A deep slate-cyan in the same register
+       as the derived semantics (L* 42.6, C 24.8 — cf. --success L* 40.5,
+       C 26.8). It replaces --ink-2, which sat too close to CPK carbon grey
+       #909090 to read as a marker. Separation from the three colours it has
+       to survive next to: CPK carbon ΔE76 30.2 (chroma, carbon is C 0),
+       --accent ΔE76 83.5, --selected-viewer ΔE76 85.7 (hue, ~80–95° apart in
+       CIELAB and near-complementary to the violet). It also clears 4.5:1 on
+       --surface (5.87:1), so legend dots and labels are safe. */
+    --selected-viewer: #9B4DD8;
+    --kept-viewer: #166E80;
 
-    /* ── Selection (purple) ── */
-    --selected: #CE93D8;
-    --selected-glow: rgba(206, 147, 216, 0.25);
-    --selected-bg: rgba(206, 147, 216, 0.12);
+    /* Fragment-growing prior cloud: the region new atoms may grow into, plus
+       the draggable centre point. Read by app.js and converted to 3Dmol
+       integers there — these are the only viewer colours that are not atoms.
 
-    /* ── Active / toggled control state (single source of truth) ── */
-    --active-fg: #7b4fc4;
-    --active-border: #b69adf;
-    --active-bg: #efe7fb;
+       A dark olive, the one warm family left once the two atom markers have
+       taken cyan (223°) and violet (314°): it is ~100° from the first and
+       ~160° from the second in CIELAB, and warm-vs-cool is then a readable
+       rule — cool marks atoms, warm marks the region they may occupy. Hue
+       105° also keeps it off the warm CPK metals (Cu #C88033 ΔE76 34.9,
+       Fe #E06633 ΔE76 58.5), which the earlier pastel lavender did not do
+       for Mn #9C7AC7.
 
-    /* ── Focus ring ── */
-    --focus-ring: var(--lavender-deeper);
+       The chroma looks high for this system because these are the only
+       tokens that are never drawn opaque: the cloud renders at 0.35 and the
+       centre at 0.5, so on screen they composite over --ground to #D2D5B5
+       and #A1A286 — pale sage and a muted olive, both squarely in register.
+       The centre is the darker of the pair on purpose: it is a single point
+       the user drags, and at 2.31:1 against --ground against the cloud's
+       1.33:1 it is unmistakably the more salient. */
+    --prior-cloud: #9FA041;
+    --prior-center: #545417;
 
-    /* ── Gradients ── */
-    --gradient-1: linear-gradient(135deg, #DFC6F6 0%, #D5D653 100%);
-    --gradient-2: linear-gradient(135deg, #D5D653 0%, #785E01 100%);
-    --gradient-accent: linear-gradient(135deg, #DFC6F6 0%, #c8b2dd 100%);
+    /* ── Geometry ──
+       One flat radius, PRIISM's. Circles (50%) and half-height meter/track
+       rounding are geometric, not stylistic, and stay inline at their sites.
+       No shadow, glow or gradient tokens: separation is 1px hairlines. */
+    --radius: 5px;
+    --bar-h: 52px;
 
-    /* ── Layout tokens ── */
-    --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
-    --radius-xl: 20px;
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
-    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
-    --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.10);
-    --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.14);
+    /* ── Type ──
+       Archivo is a variable font (wdth 62..125, wght 400..800); PRIISM uses
+       font-stretch (88% / 92% / 105% / 112%) as a deliberate device, so the
+       axis must stay available. IBM Plex Mono carries all data and numerics. */
+    --font-ui: 'Archivo', 'Apple SD Gothic Neo', 'Noto Sans KR', system-ui, sans-serif;
+    --font-data: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
 
     /* ── Type scale (px; root font-size is 18px) ── */
     --text-2xs: 11px;
@@ -121,6 +148,13 @@ dialog {
     --weight-medium: 500;
     --weight-semibold: 600;
     --weight-bold: 700;
+    --weight-black: 800;
+
+    /* ── Font-stretch scale (PRIISM's width device) ── */
+    --stretch-narrow: 88%;
+    --stretch-label: 92%;
+    --stretch-head: 105%;
+    --stretch-brand: 112%;
 
     /* ── Spacing scale (px; 1 unit = 4px grid, half-steps for 2/6/10/14/18/22) ── */
     --space-px: 1px;
@@ -149,7 +183,7 @@ dialog {
    so mouse clicks don't show a ring; box-shadow ring won't be clipped by
    overflow:hidden ancestors the way outline can be. */
 :focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -160,7 +194,7 @@ select:focus-visible,
 textarea:focus-visible,
 [tabindex]:focus-visible,
 [role="button"]:focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -191,10 +225,11 @@ textarea:focus-visible,
 html,
 body {
     height: 100%;
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
     font-size: var(--text-2xl);
-    background: var(--bg-primary);
-    color: var(--text-primary);
+    background: var(--ground);
+    color: var(--ink);
+    line-height: var(--leading-text);
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
 }
@@ -204,10 +239,10 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    height: 56px;
-    padding: 0 var(--space-6);
-    background: var(--bg-secondary);
-    border-bottom: 1px solid var(--border);
+    height: var(--bar-h);
+    padding: 0 var(--space-5);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
     z-index: 100;
 }
 
@@ -235,11 +270,12 @@ body {
     padding: var(--space-1-5) var(--space-3);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    font-family: var(--font-sans);
-    color: #fff;
-    background: var(--lavender-dark);
-    border: 1px solid var(--lavender-dark);
-    border-radius: var(--radius-sm);
+    font-stretch: var(--stretch-label);
+    font-family: var(--font-ui);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     cursor: pointer;
     text-transform: uppercase;
     letter-spacing: 0.5px;
@@ -247,52 +283,67 @@ body {
 }
 
 .btn-reset-session:hover {
-    color: #fff;
-    background: var(--lavender-deeper);
-    border-color: var(--lavender-deeper);
+    color: var(--ink);
+    background: var(--ground);
+    border-color: var(--ink-3);
 }
 
 .logo {
     display: flex;
-    align-items: center;
-    gap: var(--space-2);
+    align-items: baseline;
+    gap: var(--space-3);
     flex-shrink: 0;
     cursor: pointer;
     border: none;
     background: none;
     font: inherit;
     color: inherit;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     padding: var(--space-1) var(--space-2);
     margin: -4px -8px;
-    transition: opacity 0.15s ease, background 0.15s ease;
+    transition: background 0.15s ease;
 }
 
 .logo:hover {
-    opacity: 0.75;
-    background: rgba(0, 0, 0, 0.04);
+    background: var(--ground);
 }
 
-.logo-icon {
-    display: flex;
-    align-items: center;
+/* ── Brand lockup ──
+   PRIISM's mark is typographic: the wordmark at 112% width beside its
+   expansion at 88%. The old gradient ring+dot glyph is gone — the
+   lavender→chartreuse ramp was its only content, and a gradient mark
+   cannot exist in a system that has no gradients. */
+.brand-mark {
+    font-size: 21px;
+    font-weight: var(--weight-black);
+    font-stretch: var(--stretch-brand);
+    letter-spacing: 0.02em;
+    line-height: var(--leading-none);
+    color: var(--ink);
 }
 
-.logo-text {
-    font-size: var(--text-3xl);
-    font-weight: var(--weight-bold);
-    letter-spacing: 2px;
-    background: var(--gradient-1);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
+.brand-full {
+    font-size: var(--text-xs);
+    font-stretch: var(--stretch-narrow);
+    color: var(--ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+/* The topbar carries the wordmark alone — the subtitle and the action
+   cluster leave no room for the expansion. The landing page shows both. */
+.logo .brand-full {
+    display: none;
 }
 
 .topbar-subtitle {
     font-size: var(--text-base);
-    font-weight: var(--weight-bold);
-    color: var(--text-muted);
-    border-left: 1px solid var(--border);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
+    border-left: 1px solid var(--line);
     padding-left: var(--space-4);
     letter-spacing: 0.2px;
     min-width: 0;
@@ -317,7 +368,7 @@ body {
 }
 
 .topbar-info {
-    color: var(--chartreuse);
+    color: var(--accent);
     font-size: var(--text-xs);
     animation: pulse 2s ease-in-out infinite;
 }
@@ -335,23 +386,28 @@ body {
 }
 
 /* ===== BADGES ===== */
+/* A status tag, PRIISM's .model-tag geometry: hairline box at the one
+   radius, never a pill. */
 .badge {
-    padding: var(--space-1) var(--space-3);
-    border-radius: 12px;
-    font-size: var(--text-base);
+    padding: var(--space-0-5) var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
     text-transform: uppercase;
     letter-spacing: .5px;
 }
 
 .badge-idle {
-    background: var(--bg-elevated);
-    color: var(--text-secondary);
+    background: var(--surface);
+    color: var(--ink-2);
 }
 
 .badge-loading {
-    background: var(--success-bg);
-    color: var(--success);
+    background: var(--accent-tint);
+    border-color: var(--accent-tint);
+    color: var(--accent-ink);
     animation: badge-blink 1s ease-in-out infinite;
 }
 
@@ -368,67 +424,677 @@ body {
 }
 
 .badge-success {
-    background: var(--success-bg);
+    background: var(--success-tint);
+    border-color: var(--success-tint);
     color: var(--success);
 }
 
 .badge-error {
-    background: rgba(224, 85, 85, .15);
-    color: var(--error);
+    background: var(--danger-tint);
+    border-color: var(--danger-tint);
+    color: var(--danger);
 }
 
-/* ===== MAIN LAYOUT ===== */
+/* ===== MAIN LAYOUT =====
+   The two-stage workbench: two panes separated by one hairline, never three
+   narrow columns. Left is the 3D viewer (flex:1 — it absorbs every width
+   change); right is a single pane that holds either the run setup or the
+   results, one at a time. Bottom chrome is the action bar (--bar-h, same as
+   the topbar) over the footer, so the body is
+   100vh − topbar − action bar − footer. */
 .main-container {
     display: flex;
-    height: calc(100vh - 56px - 32px);
+    height: calc(100vh - var(--bar-h) - var(--bar-h));
     overflow: hidden;
+    background: var(--surface);
 }
 
 /* ===== PANELS ===== */
 .panel {
-    /* Intrinsic, non-collapsing width that scales with the viewport.
-       flex:0 0 auto keeps flex-basis:auto so the `width` (and the inline
-       width set by the drag-resize handler) is honoured; the clamp lower
-       bound is the real floor, so panels never smash to an unreadable size. */
+    /* 43% of 1600 = 688px, the mockup's right-pane width; the viewer keeps
+       the other 912. flex:0 0 auto keeps flex-basis:auto so `width` is
+       honoured, and the clamp bounds are the real floor and ceiling — the
+       field grids inside stop being readable below ~560 and stop being
+       useful above ~760. */
     flex: 0 0 auto;
-    width: clamp(300px, 23vw, 420px);
-    background: transparent;
+    width: clamp(560px, 43%, 760px);
+    /* PRIISM's .pane: a white surface, not a tray of floating cards. */
+    background: var(--surface);
     overflow-y: auto;
-    padding: var(--space-4-5) var(--space-6);
+    padding: 0;
 }
 
 .panel-right {
     border-right: none;
 }
 
+/* ── Stage switch (topbar segmented control) ──
+   The only way between the two states of the right pane. PRIISM's segmented
+   control: hairline box at the one radius, the live segment filled accent. */
+.stage-seg {
+    display: flex;
+    height: 30px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.stage-seg-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1-5);
+    padding: 0 var(--space-4);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
+    background: var(--surface);
+    border: none;
+    border-right: 1px solid var(--line);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background .15s ease, color .15s ease;
+}
+
+.stage-seg-btn:last-child {
+    border-right: none;
+}
+
+.stage-seg-btn:hover:not(.on) {
+    background: var(--ground);
+    color: var(--ink);
+}
+
+.stage-seg-btn:focus-visible {
+    /* The segmented container clips with overflow:hidden, so an outset ring
+       would be cut off; draw it inside the button instead. */
+    outline-offset: -2px;
+}
+
+.stage-seg-btn.on {
+    background: var(--accent);
+    color: var(--surface);
+    font-weight: var(--weight-semibold);
+}
+
+.stage-seg-n {
+    font-family: var(--font-data);
+    font-size: var(--text-2xs);
+    opacity: .8;
+}
+
 .panel-section {
-    margin-bottom: var(--space-3-5);
+    margin-bottom: 0;
 }
 
 .panel-section:last-child {
     margin-bottom: 0;
 }
 
-/* Left-panel sections get a card-like sub-panel treatment */
-/* Left- and right-panel sections share the same card treatment. */
+/* PRIISM's .rail-section: sections are bands of one surface separated by a
+   hairline (.rail-section + .rail-section { border-top }), not cards. The
+   card border/shadow/gradient is gone; the rule that it is a section is
+   carried by the 1px line alone. */
 .panel-left>.panel-section,
 .panel-right>.panel-section {
-    background:
-        linear-gradient(var(--surface-card), var(--surface-card)) padding-box,
-        linear-gradient(135deg, rgba(223, 198, 246, 0.45), rgba(168, 148, 186, 0.30)) border-box;
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    padding: var(--space-3-5) var(--space-4);
-    box-shadow: var(--shadow-sm), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    background: var(--surface);
+    padding: var(--space-4) var(--space-5);
 }
 
-/* The generate-button section should not look like a card */
-.panel-left>.panel-section:has(#generate-btn) {
-    background: none;
-    border: none;
-    box-shadow: none;
-    padding: var(--space-3-5) 0;
+.panel-left>.panel-section:not(.hidden)~.panel-section:not(.hidden),
+.panel-right>.panel-section:not(.hidden)~.panel-section:not(.hidden) {
+    border-top: 1px solid var(--line);
 }
+
+/* ==========================================================================
+   TWO-STAGE WORKBENCH — SETUP PANE
+   The whole point of the redesign: at 1600×1000 the setup pane must fit
+   without scrolling. It is 688px wide, so the controls go across instead of
+   down — files two-across, modes 4×2, settings in three-column field rows,
+   filters in two columns — and the vertical rhythm is tightened to the
+   mockup's density (11px section padding, 11–13px type) rather than the
+   old 16px/16px of a 23vw column.
+   ========================================================================== */
+
+#setup-pane>.panel-section {
+    padding: var(--space-1-5) var(--space-4-5);
+}
+
+/* Section header: the title, then whatever rides beside it (the RCSB fetch,
+   the atom-selection buttons, the model line, a hint). This is where the
+   width saved by the two-column layout is spent. */
+.section-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-1);
+    min-width: 0;
+}
+
+.section-head>.section-title {
+    margin-bottom: 0;
+    flex-shrink: 0;
+}
+
+.section-hint {
+    margin-left: auto;
+    font-family: var(--font-data);
+    font-size: var(--text-2xs);
+    color: var(--ink-3);
+    white-space: nowrap;
+}
+
+/* ── Input files ── */
+/* The RCSB fetch rides the section header. */
+.section-head .rcsb-section {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 0 0 auto;
+    min-width: 0;
+}
+
+.section-head .rcsb-title {
+    margin-bottom: 0;
+    white-space: nowrap;
+}
+
+.section-head .rcsb-success {
+    margin-top: 0;
+    white-space: nowrap;
+}
+
+.section-head .rcsb-search-row .input-text {
+    width: 9ch;
+    flex: 0 0 auto;
+    padding: var(--space-1) var(--space-2);
+}
+
+.section-head .btn-rcsb-search {
+    padding: var(--space-1) var(--space-2-5);
+}
+
+/* The two <hr> dividers the old stacked column needed. The section
+   hairlines carry that separation now, so they are collapsed rather than
+   removed — app.js still toggles them with the rest of .sbdd-only. */
+#db-loaders-divider,
+#rcsb-divider {
+    display: none;
+}
+
+/* Guidance is one line per workflow now, not a numbered list. */
+.input-guidance {
+    padding: var(--space-1) var(--space-2-5);
+    margin-bottom: var(--space-2);
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+}
+
+/* Protein and ligand side by side (mockup A1). */
+.file-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3);
+    align-items: start;
+}
+
+.file-grid>.upload-group {
+    margin-bottom: 0;
+    min-width: 0;
+}
+
+#setup-pane .upload-label {
+    font-size: var(--text-2xs);
+    margin-bottom: var(--space-1);
+}
+
+#setup-pane .upload-area {
+    padding: var(--space-2) var(--space-2-5);
+}
+
+#setup-pane .upload-placeholder {
+    font-size: var(--text-xs);
+    gap: var(--space-1);
+    line-height: var(--leading-snug);
+}
+
+#setup-pane .pocket-only-toggle,
+#setup-pane .btn-pocket-only {
+    font-size: var(--text-2xs);
+    padding: var(--space-1) var(--space-2);
+}
+
+#setup-pane .pocket-only-toggle {
+    padding: 0;
+    margin-top: var(--space-1-5);
+}
+
+/* Ligand facts as one strip, not a stack of bordered rows. The .info-row
+   wrappers stay — app.js reaches the reference-affinity row through
+   closest('.info-row'). */
+.info-card-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-0-5) var(--space-4);
+    padding: var(--space-1) var(--space-2-5);
+    margin-top: var(--space-1-5);
+}
+
+.info-card-strip .info-row {
+    padding: 0;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    justify-content: flex-start;
+}
+
+.info-card-strip .info-row+.info-row {
+    border-top: none;
+}
+
+/* The SMILES takes the slack on the one strip row and ellipsises; clicking
+   it still expands the full string (.info-value-smiles.expanded). */
+.info-card-strip .info-row-wide {
+    flex: 1 1 180px;
+    min-width: 0;
+}
+
+.info-card-strip .info-row-wide .info-value {
+    flex: 1;
+    min-width: 0;
+    max-width: none;
+}
+
+.info-card-strip .info-label {
+    font-size: var(--text-2xs);
+    text-transform: uppercase;
+    letter-spacing: .06em;
+}
+
+.info-card-strip .info-value {
+    font-size: var(--text-xs);
+}
+
+/* ── Generation mode: 4×2 grid over a reserved parameter slot ──
+   Every mode's conditional controls are drawn into the one slot, and the
+   slot keeps a floor height and its label row, so switching mode never
+   moves the sections below it. */
+#setup-pane .mode-selector {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--space-3);
+}
+
+#setup-pane .mode-option {
+    font-size: var(--text-sm);
+    padding: var(--space-0-5) var(--space-1);
+    gap: var(--space-1-5);
+    min-width: 0;
+}
+
+.mode-slot {
+    margin-top: var(--space-1-5);
+    padding-top: var(--space-1-5);
+    border-top: 1px dashed var(--line);
+    min-height: 64px;
+}
+
+.mode-slot-label {
+    display: block;
+    line-height: var(--leading-tight);
+    font-size: var(--text-2xs);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--ink-3);
+    margin-bottom: var(--space-1-5);
+}
+
+.mode-slot-body {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-1-5) var(--space-5);
+}
+
+/* Inside the slot the sub-options are peers in a row, not an indented
+   branch of a stacked list. */
+.mode-slot-body>.sub-options {
+    margin: 0;
+    padding: 0;
+    border-left: none;
+    min-width: 0;
+}
+
+.mode-slot-body .setting-group,
+.mode-slot-body .setting-group:last-child {
+    margin-bottom: 0;
+}
+
+.mode-slot-body .setting-label {
+    min-width: 0;
+    font-size: var(--text-xs);
+}
+
+/* ── Atom selection ── */
+#setup-pane .atom-selection-controls {
+    margin: 0 0 0 auto;
+    gap: var(--space-1);
+    flex-wrap: nowrap;
+}
+
+#setup-pane .atom-selection-controls .btn {
+    font-size: var(--text-2xs);
+    padding: var(--space-1) var(--space-2);
+}
+
+#setup-pane .section-desc {
+    font-size: var(--text-xs);
+    line-height: var(--leading-snug);
+    margin-bottom: var(--space-1-5);
+}
+
+#setup-pane .selected-atoms-container {
+    min-height: 32px;
+    max-height: 76px;
+    padding: var(--space-1-5) var(--space-2);
+    margin-bottom: 0;
+}
+
+#setup-pane .atom-chip {
+    font-size: var(--text-2xs);
+    padding: var(--space-0-5) var(--space-1-5);
+    margin: 1px;
+}
+
+/* ── Generation settings: three field columns ── */
+.field-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-1-5) var(--space-3);
+    align-items: start;
+}
+
+.field-grid>.setting-group,
+.field-grid>.setting-group-stacked {
+    margin-bottom: 0;
+    min-width: 0;
+}
+
+.field-grid .setting-group-stacked {
+    gap: var(--space-0-5);
+}
+
+.field-grid .setting-label {
+    min-width: 0;
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.field-grid .slider-row {
+    gap: var(--space-2);
+}
+
+.field-grid .setting-value {
+    font-size: var(--text-xs);
+    min-width: 40px;
+    padding: 0 var(--space-1);
+}
+
+.field-grid .input-number {
+    width: 100%;
+    min-width: 0;
+}
+
+/* The noise-scale cell is a child of the mode-parameter idiom elsewhere;
+   in the grid it is a plain column. */
+.field-grid>.sub-option-inline {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: none;
+}
+
+/* The two switches that belong with the fields, stacked in one cell so the
+   row keeps its three columns. */
+.field-checks {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-0-5);
+    min-width: 0;
+}
+
+.field-checks .setting-group {
+    margin-bottom: 0;
+}
+
+/* ── Filtering: two columns of switches, values inline ── */
+.filter-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 var(--space-4);
+    align-items: center;
+}
+
+.filter-grid>.setting-group,
+.filter-grid>.filter-cell {
+    margin-bottom: 0;
+    min-width: 0;
+}
+
+.filter-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-width: 0;
+}
+
+.filter-cell>.setting-group {
+    margin-bottom: 0;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+/* A filter's value rides the same row as its switch: a short label + a
+   compact track, no indented branch. */
+.filter-cell>.sub-option-inline {
+    margin-left: auto;
+    padding-left: var(--space-2);
+    flex: 0 0 132px;
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: 0;
+}
+
+.filter-cell>.sub-option-inline .setting-label {
+    min-width: 0;
+    font-size: var(--text-2xs);
+}
+
+.filter-cell>.sub-option-inline .slider-row {
+    gap: var(--space-1-5);
+    flex: 1;
+}
+
+.filter-cell>.sub-option-inline .setting-value {
+    font-size: var(--text-2xs);
+    min-width: 34px;
+    padding: 0 var(--space-1);
+}
+
+/* The two expandable lists take the full grid width and scroll in place. */
+.filter-grid>.prop-filter-panel {
+    grid-column: 1 / -1;
+    margin-left: 0;
+    margin-bottom: 0;
+    max-height: 168px;
+}
+
+#setup-pane .checkbox-label,
+#setup-pane .mode-option {
+    /* --leading-tight on the switch rows: the two-column lists are the
+       densest blocks in the pane and this is what buys the last ~20px of
+       slack under the 896px no-scroll budget. */
+    line-height: var(--leading-tight);
+}
+
+#setup-pane .checkbox-label {
+    font-size: var(--text-sm);
+    gap: var(--space-1-5);
+    min-width: 0;
+}
+
+#setup-pane .checkbox-label input[type="checkbox"] {
+    width: 13px;
+    height: 13px;
+}
+
+#setup-pane .checkbox-label span:not(.help-tooltip) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#setup-pane .setting-group {
+    margin-bottom: var(--space-0-5);
+    gap: var(--space-1-5);
+}
+
+#setup-pane .help-tooltip {
+    width: 14px;
+    height: 14px;
+    font-size: var(--text-2xs);
+}
+
+/* ── Model: one line in the section header ── */
+.section-head .model-card-current {
+    margin: 0 0 0 auto;
+    min-width: 0;
+}
+
+.section-head .model-card-actions {
+    margin: 0;
+    flex-shrink: 0;
+}
+
+/* ==========================================================================
+   TWO-STAGE WORKBENCH — RESULTS PANE
+   At 688px the ligand cards read two-across instead of one tall column.
+   ========================================================================== */
+
+.current-round-body,
+.prev-round-body {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
+    align-content: start;
+}
+
+/* ==========================================================================
+   STICKY ACTION BAR
+   Outside both pane states, so the Samples field and the primary action are
+   live in "Set up run" and in "Results" alike — generating more needs no
+   switch back.
+   ========================================================================== */
+
+.actionbar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    height: var(--bar-h);
+    padding: 0 var(--space-4-5);
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    z-index: 100;
+}
+
+.actionbar-field {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    flex: 0 0 auto;
+}
+
+.actionbar-field-label {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
+    white-space: nowrap;
+}
+
+.actionbar-field .slider {
+    flex: 0 0 112px;
+    width: 112px;
+}
+
+.actionbar-field .setting-value {
+    font-size: var(--text-sm);
+    min-width: 44px;
+}
+
+.actionbar-rule {
+    width: 1px;
+    height: 22px;
+    background: var(--line);
+    flex: 0 0 1px;
+}
+
+/* One line that says what pressing Generate will do. */
+.actionbar-summary {
+    font-size: var(--text-sm);
+    color: var(--ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.actionbar-spacer {
+    flex: 1 1 auto;
+}
+
+/* The progress bar reads as part of the bar, not as a stacked block. */
+#progress-container {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2-5);
+    flex: 0 1 240px;
+    min-width: 0;
+}
+
+#progress-container .progress-bar {
+    margin-top: 0;
+    flex: 1;
+    min-width: 0;
+}
+
+#progress-container .progress-text {
+    margin-top: 0;
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    text-align: left;
+}
+
+.actionbar-secondary {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.actionbar-primary {
+    flex-shrink: 0;
+    height: 34px;
+    padding: 0 var(--space-5);
+    font-size: var(--text-base);
+    font-stretch: var(--stretch-label);
+    white-space: nowrap;
+}
+
 
 /* Frozen sidebar during generation — inputs dimmed, cancel button stays active.
    Scrolling remains enabled; individual inputs are disabled via JS. */
@@ -458,14 +1124,13 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--space-2-5) var(--space-4);
-    background: var(--bg-input);
-    border: 1px solid var(--lavender);
-    border-radius: var(--radius-md);
-    margin-bottom: var(--space-3);
+    padding: var(--space-2-5) var(--space-5);
+    background: var(--accent-tint);
+    border-bottom: 1px solid var(--line);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    color: var(--text-primary);
+    font-stretch: var(--stretch-label);
+    color: var(--accent-ink);
     letter-spacing: 0.2px;
     opacity: 0;
     transition: opacity .2s ease;
@@ -485,12 +1150,12 @@ body {
     font-size: var(--text-2xs);
     font-weight: var(--weight-semibold);
     letter-spacing: 0.3px;
-    color: var(--lavender-deeper);
-    background: transparent;
-    border: 1px solid var(--lavender);
-    border-radius: var(--radius-sm);
+    color: var(--accent-ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     cursor: pointer;
-    transition: all .15s ease;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
     /* Discoverable at rest (was 0 — invisible on touch/keyboard), rising to
        full on hover/focus/active. */
     opacity: 0.55;
@@ -509,9 +1174,8 @@ body {
 }
 
 .set-ref-btn:hover {
-    background: var(--lavender-glow);
-    border-color: var(--lavender-dark);
-    color: var(--lavender-dark);
+    background: var(--accent-tint);
+    border-color: var(--accent);
 }
 
 .set-ref-btn:disabled {
@@ -522,7 +1186,8 @@ body {
 .section-title {
     font-size: var(--text-sm);
     font-weight: var(--weight-bold);
-    color: var(--text-muted);
+    font-stretch: var(--stretch-label);
+    color: var(--ink);
     text-transform: uppercase;
     letter-spacing: 1.2px;
     margin-bottom: var(--space-3);
@@ -536,27 +1201,27 @@ body {
 }
 
 .section-desc {
-    font-size: var(--text-lg);
-    color: var(--text-muted);
+    font-size: var(--text-base);
+    color: var(--ink-2);
     line-height: var(--leading-prose);
     margin-bottom: var(--space-2-5);
 }
 
 /* ===== INPUT GUIDANCE BANNERS ===== */
 .input-guidance {
-    background: var(--bg-input);
-    border: 1px solid var(--lavender);
-    border-left: 3px solid var(--lavender);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: var(--radius);
     padding: var(--space-2-5) var(--space-3);
     margin-bottom: var(--space-3);
-    font-size: var(--text-md);
-    color: var(--text-secondary);
+    font-size: var(--text-base);
+    color: var(--ink-2);
     line-height: var(--leading-normal);
 }
 
 .input-guidance strong {
-    color: var(--text-primary);
+    color: var(--ink);
 }
 
 .input-guidance ol li {
@@ -574,14 +1239,14 @@ body {
     font-size: var(--text-base);
     padding: var(--space-2) var(--space-2-5);
     border-style: dashed;
-    color: var(--text-secondary);
+    color: var(--ink-2);
     transition: all .2s;
 }
 
 .btn-pocket-only:hover {
-    border-color: var(--lavender);
-    color: var(--lavender);
-    background: var(--lavender-glow);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+    background: var(--accent-tint);
 }
 
 
@@ -593,9 +1258,10 @@ body {
 
 .rcsb-title {
     display: block;
-    font-size: 0.9em;
-    font-weight: var(--weight-bold);
-    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
     margin-bottom: 0.4em;
 }
 
@@ -610,14 +1276,16 @@ body {
     flex: 1;
     min-width: 0;
     padding: 0.45em 0.65em;
-    border: 1.5px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-input);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    /* --ground, not --surface: this input sits inside a --surface panel, where
+       white-on-white leaves only the --line hairline (1.39:1) to mark it. */
+    background: var(--ground);
     font-size: 0.85em;
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--text-primary);
+    color: var(--ink);
     outline: none;
     transition: border-color .2s;
 }
@@ -625,34 +1293,32 @@ body {
 .rcsb-search-row .input-text::placeholder {
     text-transform: none;
     letter-spacing: normal;
-    font-family: var(--font-sans);
-    color: var(--text-muted);
+    font-family: var(--font-ui);
+    color: var(--ink-3);
 }
 
 .rcsb-search-row .input-text:focus {
-    border-color: var(--lavender);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
 .btn-rcsb-search {
     padding: 0.45em 0.9em;
     font-size: 0.85em;
     font-weight: var(--weight-semibold);
-    border: 1.5px solid var(--lavender-dark);
-    border-radius: var(--radius-sm);
-    background: var(--gradient-accent);
-    color: var(--lavender-bg);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: #fff;
     cursor: pointer;
-    transition: opacity .2s, transform .1s;
+    transition: background .15s, border-color .15s;
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .btn-rcsb-search:hover {
-    opacity: 0.85;
-}
-
-.btn-rcsb-search:active {
-    transform: scale(0.97);
+    background: var(--accent-ink);
+    border-color: var(--accent-ink);
 }
 
 .btn-rcsb-search:disabled {
@@ -672,10 +1338,10 @@ body {
 
 .rcsb-divider,
 .db-loaders-divider {
-    height: 2px;
+    height: 1px;
     margin: var(--space-3-5) 0 var(--space-3);
     border: none;
-    background: radial-gradient(ellipse at center, var(--lavender) 0%, var(--lavender-dark) 40%, transparent 80%);
+    background: var(--line);
 }
 
 /* Num heavy atoms row */
@@ -697,49 +1363,51 @@ body {
 
 .upload-label {
     display: block;
-    font-size: var(--text-lg);
-    font-weight: var(--weight-bold);
-    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
     margin-bottom: var(--space-1-5);
 }
 
 .upload-area {
-    border: 1.5px dashed var(--border);
-    border-radius: var(--radius-md);
+    border: 1px dashed var(--line);
+    border-radius: var(--radius);
     padding: var(--space-5) var(--space-4);
     text-align: center;
     cursor: pointer;
     transition: border-color .2s, background-color .2s;
-    background: var(--bg-input);
+    background: var(--surface);
 }
 
 .upload-area:hover,
 .upload-area.drag-over {
-    border-color: var(--lavender);
-    background: var(--lavender-glow);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
+
 
 .upload-placeholder {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: var(--space-1-5);
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-lg);
 }
 
 .upload-placeholder a {
-    color: var(--lavender-dark);
+    color: var(--accent);
     cursor: pointer;
     text-decoration: none;
     font-weight: var(--weight-medium);
-    border-bottom: 1px solid var(--lavender-dark);
+    border-bottom: 1px solid var(--accent);
     transition: color 0.15s, border-color 0.15s;
 }
 
 .upload-placeholder a:hover {
-    color: var(--lavender);
-    border-color: var(--lavender);
+    color: var(--accent-ink);
+    border-color: var(--accent-ink);
 }
 
 .upload-icon {
@@ -771,7 +1439,7 @@ body {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: var(--success-bg);
+    background: var(--success-tint);
     color: var(--success);
     font-size: var(--text-sm);
     font-weight: var(--weight-bold);
@@ -780,9 +1448,9 @@ body {
 
 /* ===== INFO CARDS ===== */
 .info-card {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-2-5) var(--space-3);
 }
 
@@ -795,17 +1463,19 @@ body {
 }
 
 .info-row+.info-row {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .info-label {
-    color: var(--text-muted);
-    font-weight: var(--weight-medium);
+    color: var(--ink-2);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
 }
 
 .info-value {
-    color: var(--text-primary);
-    font-family: var(--font-mono);
+    color: var(--ink);
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
     font-size: var(--text-base);
     max-width: 220px;
     overflow: hidden;
@@ -820,8 +1490,9 @@ body {
 }
 
 .info-value-smiles:hover {
-    color: var(--lavender);
+    color: var(--accent);
 }
+
 
 .info-value-smiles.expanded {
     white-space: normal;
@@ -840,9 +1511,9 @@ body {
 }
 
 .selected-atoms-container {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-2) var(--space-2-5);
     min-height: 40px;
     max-height: 120px;
@@ -854,13 +1525,13 @@ body {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
-    background: var(--selected-bg);
+    background: var(--selected-tint);
     color: var(--selected);
-    border: 1px solid rgba(206, 147, 216, .30);
-    border-radius: 4px;
+    border: 1px solid var(--selected);
+    border-radius: var(--radius);
     padding: var(--space-1) var(--space-2);
     font-size: var(--text-sm);
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     margin: var(--space-0-5);
     cursor: pointer;
     transition: all .15s;
@@ -875,13 +1546,18 @@ body {
     border-radius: 50%;
     background: var(--selected);
     flex-shrink: 0;
-    box-shadow: 0 0 4px rgba(206, 147, 216, 0.5);
 }
 
 .atom-chip:hover {
-    background: rgba(206, 147, 216, 0.18);
-    color: #3a1548;
-    border-color: rgba(206, 147, 216, .5);
+    background: var(--selected);
+    color: var(--surface);
+    border-color: var(--selected);
+}
+
+/* The hovered chip is filled with --selected, so the dot has to invert or it
+   disappears into its own background. */
+.atom-chip:hover::before {
+    background: var(--surface);
 }
 
 .atom-chip .chip-x {
@@ -890,7 +1566,7 @@ body {
 }
 
 .muted-text {
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-base);
     font-style: italic;
 }
@@ -946,9 +1622,10 @@ body {
 }
 
 .setting-label {
-    font-size: var(--text-lg);
-    font-weight: var(--weight-medium);
-    color: var(--text-secondary);
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
     min-width: 120px;
     flex-shrink: 0;
 }
@@ -970,11 +1647,13 @@ body {
 .slider::-webkit-slider-runnable-track {
     height: 6px;
     box-sizing: border-box;
-    border-radius: 999px;
-    border: 1px solid var(--border);
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    /* Two hard stops, not a ramp: this is PRIISM's .meter fill expressed as
+       a track, with --fill set per slider in app.js. */
     background: linear-gradient(to right,
-            var(--lavender-dark) 0 var(--fill, 0%),
-            var(--bg-elevated) var(--fill, 0%) 100%);
+            var(--accent) 0 var(--fill, 0%),
+            var(--ground) var(--fill, 0%) 100%);
 }
 
 .slider::-webkit-slider-thumb {
@@ -984,62 +1663,60 @@ body {
     height: 18px;
     margin-top: -6px;
     border-radius: 50%;
-    background: #fff;
-    border: 2px solid var(--lavender-deeper);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 0 0 4px var(--lavender-glow);
+    background: var(--surface);
+    border: 2px solid var(--accent);
     cursor: pointer;
-    transition: transform .12s ease, box-shadow .12s ease;
+    transition: border-color .12s ease;
 }
 
 /* Firefox: native track + progress give the fill without JS. */
 .slider::-moz-range-track {
     height: 6px;
     box-sizing: border-box;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg-elevated);
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    background: var(--ground);
 }
 
 .slider::-moz-range-progress {
     height: 6px;
-    border-radius: 999px;
-    background: var(--lavender-dark);
+    border-radius: 3px;
+    background: var(--accent);
 }
 
 .slider::-moz-range-thumb {
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    background: #fff;
-    border: 2px solid var(--lavender-deeper);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+    background: var(--surface);
+    border: 2px solid var(--accent);
     cursor: pointer;
-    transition: transform .12s ease;
+    transition: border-color .12s ease;
 }
 
 .slider:hover::-webkit-slider-thumb,
 .slider:focus-visible::-webkit-slider-thumb {
-    transform: scale(1.12);
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 0 0 6px var(--lavender-glow);
+    border-color: var(--accent-ink);
 }
 
 .slider:hover::-moz-range-thumb,
 .slider:focus-visible::-moz-range-thumb {
-    transform: scale(1.12);
+    border-color: var(--accent-ink);
 }
 
 .setting-value {
-    font-family: var(--font-mono);
-    font-size: var(--text-lg);
-    color: var(--lavender-deeper);
+    font-family: var(--font-data);
+    font-size: var(--text-base);
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-ink);
     min-width: 48px;
     text-align: center;
-    font-weight: var(--weight-semibold);
+    font-weight: var(--weight-medium);
     flex-shrink: 0;
     padding: var(--space-0-5) var(--space-2);
-    background: var(--lavender-glow);
-    border: 1px solid var(--lavender-light);
-    border-radius: var(--radius-sm);
+    background: var(--accent-tint);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
 }
 
 /* ===== MODE SELECTOR ===== */
@@ -1054,25 +1731,26 @@ body {
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1-5) var(--space-2-5);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     cursor: pointer;
     transition: background .15s;
     font-size: var(--text-lg);
-    color: var(--text-secondary);
+    color: var(--ink-2);
 }
 
 .mode-option:hover {
-    background: var(--bg-elevated);
+    background: var(--ground);
 }
 
+
 .mode-option input[type="radio"] {
-    accent-color: var(--lavender-deeper);
+    accent-color: var(--accent);
     margin: 0;
     cursor: pointer;
 }
 
 .mode-option input[type="radio"]:checked+.mode-label {
-    color: var(--text-primary);
+    color: var(--ink);
     font-weight: var(--weight-medium);
 }
 
@@ -1088,35 +1766,36 @@ body {
     width: 16px;
     height: 16px;
     border-radius: 50%;
-    background: var(--bg-elevated);
-    color: var(--text-muted);
+    background: var(--surface);
+    /* --ink-2, not --ink-3: a 12px glyph is not WCAG large text, so it needs
+       the 4.5:1 ink rather than --ink-3's 3.17:1. */
+    color: var(--ink-2);
     font-size: var(--text-xs);
     font-weight: var(--weight-bold);
     cursor: help;
     flex-shrink: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--line);
     position: relative;
 }
 
 .help-tooltip:hover {
-    background: var(--lavender);
+    background: var(--accent);
     color: #fff;
-    border-color: var(--lavender);
+    border-color: var(--accent);
 }
 
 .tooltip-popup {
     position: fixed;
-    background: var(--lavender-deep);
-    color: #f0eaf6;
+    background: var(--ink);
+    color: var(--surface);
     font-size: var(--text-base);
     font-weight: var(--weight-regular);
     line-height: var(--leading-normal);
     padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     white-space: normal;
     width: max-content;
     max-width: 260px;
-    box-shadow: var(--shadow-md);
     z-index: 1000;
     pointer-events: none;
     animation: tooltipFadeIn .15s ease;
@@ -1128,7 +1807,7 @@ body {
     top: 100%;
     left: var(--arrow-left, 16px);
     border: 6px solid transparent;
-    border-top-color: var(--lavender-deep);
+    border-top-color: var(--ink);
 }
 
 @keyframes tooltipFadeIn {
@@ -1149,12 +1828,12 @@ body {
     align-items: center;
     gap: var(--space-2);
     font-size: var(--text-lg);
-    color: var(--text-secondary);
+    color: var(--ink-2);
     cursor: pointer;
 }
 
 .checkbox-label input[type="checkbox"] {
-    accent-color: var(--lavender-deeper);
+    accent-color: var(--accent);
     width: 15px;
     height: 15px;
     margin: 0;
@@ -1168,14 +1847,14 @@ body {
 .sub-option-inline {
     margin-left: var(--space-6);
     padding-left: var(--space-2);
-    border-left: 2px solid var(--border);
+    border-left: 2px solid var(--line);
 }
 
 /* ===== PROPERTY FILTER PANEL ===== */
 .prop-filter-panel {
     margin-left: var(--space-6);
     padding: var(--space-2) var(--space-2-5);
-    border-left: 2px solid var(--border);
+    border-left: 2px solid var(--line);
     margin-bottom: var(--space-2-5);
     max-height: 280px;
     overflow-y: auto;
@@ -1189,7 +1868,7 @@ body {
 
 .prop-filter-placeholder {
     font-size: var(--text-base);
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-style: italic;
     padding: var(--space-1) 0;
 }
@@ -1203,7 +1882,7 @@ body {
 }
 
 .prop-filter-row input[type="checkbox"] {
-    accent-color: var(--lavender-deeper);
+    accent-color: var(--accent);
     width: 14px;
     height: 14px;
     margin: 0;
@@ -1212,7 +1891,7 @@ body {
 }
 
 .prop-filter-row .prop-name {
-    color: var(--text-secondary);
+    color: var(--ink-2);
     min-width: 105px;
     flex-shrink: 0;
     font-size: var(--text-base);
@@ -1240,7 +1919,7 @@ body {
 }
 
 .prop-filter-row .prop-range-sep {
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-sm);
 }
 
@@ -1257,9 +1936,9 @@ body {
     flex-direction: column;
     gap: var(--space-1);
     padding: var(--space-1-5) var(--space-2);
-    background: var(--bg-elevated);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    background: var(--ground);
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
 }
 
 .adme-entry-row {
@@ -1272,11 +1951,11 @@ body {
     flex: 1;
     padding: var(--space-1) var(--space-1-5);
     font-size: var(--text-base);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-data);
 }
 
 .adme-upload-btn {
@@ -1287,13 +1966,13 @@ body {
 
 .adme-range-label {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     min-width: 24px;
 }
 
 .adme-model-name {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-style: italic;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1315,8 +1994,8 @@ body {
 
 .file-pick-name {
     font-size: var(--text-base);
-    color: var(--text-muted);
-    font-family: var(--font-mono);
+    color: var(--ink-2);
+    font-family: var(--font-data);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1325,23 +2004,23 @@ body {
 
 /* ===== METRICS LOG ===== */
 .metrics-log {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--ground);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-2-5) var(--space-3);
     max-height: 260px;
     overflow-y: auto;
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     font-size: var(--text-base);
     line-height: var(--leading-loose);
-    color: var(--text-secondary);
+    color: var(--ink-2);
     white-space: pre-wrap;
     word-break: break-word;
 }
 
 .metrics-log .metric-line {
     padding: var(--space-0-5) 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--line);
 }
 
 .metrics-log .metric-line:last-child {
@@ -1354,21 +2033,18 @@ body {
     position: absolute;
     bottom: 16px;
     left: 16px;
-    background: rgba(255, 252, 245, 0.92);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    color: var(--text-primary);
+    background: var(--surface);
+    color: var(--ink);
     padding: var(--space-2) var(--space-4);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius);
     font-size: var(--text-base);
     font-weight: var(--weight-medium);
-    font-family: 'Inter', system-ui, sans-serif;
+    font-family: var(--font-ui);
     z-index: 12;
     pointer-events: none;
     white-space: nowrap;
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--lavender);
-    box-shadow: var(--shadow-md);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
     display: flex;
     align-items: center;
     gap: var(--space-1-5);
@@ -1379,12 +2055,12 @@ body {
 }
 
 .hover-sep {
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-xs);
 }
 
 .hover-chain-label {
-    color: var(--text-secondary);
+    color: var(--ink-2);
     font-size: var(--text-sm);
 }
 
@@ -1393,12 +2069,9 @@ body {
     bottom: 16px;
     right: 16px;
     width: min(420px, calc(100% - 32px));
-    background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-lg);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     z-index: 15;
     overflow: hidden;
     animation: mol2dIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -1437,15 +2110,16 @@ body {
     justify-content: space-between;
     align-items: center;
     padding: var(--space-2-5) var(--space-3-5);
-    border-bottom: 1px solid var(--border);
-    background: rgba(223, 198, 246, 0.08);
+    border-bottom: 1px solid var(--line);
+    background: var(--ground);
     gap: var(--space-2);
 }
 
 .mol-2d-title {
     font-size: var(--text-base);
     font-weight: var(--weight-semibold);
-    color: var(--text-muted);
+    color: var(--ink-2);
+    font-stretch: var(--stretch-label);
     letter-spacing: 0.5px;
     text-transform: uppercase;
 }
@@ -1453,18 +2127,18 @@ body {
 .mol-2d-close {
     background: none;
     border: none;
-    color: var(--text-muted);
+    color: var(--ink-2);
     cursor: pointer;
     font-size: var(--text-2xl);
     line-height: var(--leading-none);
     padding: var(--space-0-5) var(--space-1-5);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     transition: all 0.15s;
 }
 
 .mol-2d-close:hover {
-    background: rgba(0, 0, 0, 0.06);
-    color: var(--text-primary);
+    background: var(--ground);
+    color: var(--ink);
 }
 
 .mol-2d-canvas {
@@ -1473,7 +2147,7 @@ body {
     justify-content: center;
     padding: var(--space-3);
     min-height: 260px;
-    background: #fff;
+    background: var(--surface);
     overflow: auto;
 }
 
@@ -1497,13 +2171,13 @@ body {
 
 .mol-2d-info {
     padding: var(--space-2) var(--space-3-5) var(--space-3);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .mol-2d-smiles {
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     font-size: var(--text-xs);
-    color: var(--text-muted);
+    color: var(--ink-2);
     word-break: break-all;
     line-height: var(--leading-snug);
     margin-bottom: var(--space-1-5);
@@ -1518,35 +2192,24 @@ body {
 }
 
 .mol-2d-props span {
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     font-size: var(--text-sm);
-    color: var(--text-secondary);
-    background: var(--bg-elevated);
+    color: var(--ink-2);
+    background: var(--surface);
     padding: var(--space-0-5) var(--space-2);
-    border-radius: 4px;
-    border: 1px solid var(--border);
+    border-radius: 3px;
+    border: 1px solid var(--line);
 }
 
-/* ===== RESIZE HANDLE (right panel) ===== */
-.panel-resize-handle {
-    width: 5px;
-    cursor: col-resize;
-    background: transparent;
-    transition: background .15s;
-    flex-shrink: 0;
-    z-index: 20;
-}
-
-.panel-resize-handle:hover,
-.panel-resize-handle.active {
-    background: var(--lavender);
-}
+/* The drag handles that used to sit between the three columns are gone: with
+   two panes there is nothing to trade width between, and the pane divider is
+   now the viewer's border-right hairline. */
 
 /* ===== SUB-OPTIONS (indented, e.g. fragment growing) ===== */
 .sub-options {
     margin-left: var(--space-7);
     padding: var(--space-2) var(--space-3);
-    border-left: 2px solid var(--border);
+    border-left: 2px solid var(--line);
     margin-top: var(--space-1);
 }
 
@@ -1557,18 +2220,18 @@ body {
 .input-number {
     width: 70px;
     padding: var(--space-1) var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-data);
     font-size: var(--text-lg);
     text-align: center;
 }
 
 .input-number:focus {
     outline: none;
-    border-color: var(--lavender);
+    border-color: var(--accent);
 }
 
 /* Branded native <select> (was unstyled → OS-default, off-brand). appearance:none
@@ -1577,36 +2240,35 @@ body {
     flex: 1;
     min-width: 0;
     padding: var(--space-1-5) var(--space-8) var(--space-1-5) var(--space-2-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background-color: var(--bg-elevated);
-    color: var(--text-primary);
-    font-family: var(--font-sans);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background-color: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-ui);
     font-size: var(--text-base);
     cursor: pointer;
     appearance: none;
     -webkit-appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23645773' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%238592A1' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 10px center;
     transition: border-color .2s;
 }
 
 .select-input:hover {
-    border-color: var(--border-hover);
+    border-color: var(--ink-3);
 }
 
 .select-input:focus {
     outline: none;
-    border-color: var(--lavender);
+    border-color: var(--accent);
 }
 
 /* Prior cloud placement button */
 #place-prior-btn.placing {
-    background: var(--lavender);
-    color: var(--text-primary);
-    border-color: var(--lavender);
-    box-shadow: 0 0 8px rgba(223, 198, 246, 0.45);
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
 }
 
 #viewer3d.prior-placing {
@@ -1617,20 +2279,24 @@ body {
     cursor: grabbing !important;
 }
 
+::placeholder {
+    color: var(--ink-3);
+}
+
 /* ===== BUTTONS ===== */
 .btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: var(--space-1-5);
-    font-family: var(--font-sans);
-    font-size: var(--text-xl);
-    font-weight: var(--weight-bold);
-    border: none;
-    border-radius: var(--radius-sm);
+    font-family: var(--font-ui);
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
     cursor: pointer;
-    padding: var(--space-2) var(--space-4);
-    transition: all .2s;
+    padding: var(--space-2) var(--space-3-5);
+    transition: background .15s, color .15s, border-color .15s;
 }
 
 .btn:disabled {
@@ -1645,39 +2311,41 @@ body {
 
 .btn-outline {
     background: transparent;
-    border: 1px solid var(--border);
-    color: var(--text-secondary);
+    border: 1px solid var(--line);
+    color: var(--ink-2);
 }
 
 .btn-outline:hover:not(:disabled) {
-    color: var(--text-primary);
-    background: var(--bg-elevated);
-    border-color: var(--border-hover);
+    color: var(--ink);
+    /* --ground, not --surface: the button is transparent inside a --surface
+       panel, so painting --surface on hover was white on white. */
+    background: var(--ground);
+    border-color: var(--ink-3);
 }
 
 .btn-outline:active:not(:disabled) {
-    color: var(--active-fg);
-    border-color: var(--active-border);
-    background: var(--active-bg);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 
 .btn-outline.btn-toggled {
-    color: var(--active-fg);
-    border-color: var(--active-border);
-    background: var(--active-bg);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 
 .btn-primary {
-    background: var(--gradient-1);
+    background: var(--accent);
+    border-color: var(--accent);
     color: #fff;
     font-weight: var(--weight-semibold);
-    box-shadow: 0 2px 8px rgba(120, 94, 1, .15);
     letter-spacing: 0.3px;
 }
 
 .btn-primary:hover:not(:disabled) {
-    box-shadow: 0 3px 16px rgba(120, 94, 1, .25);
-    transform: translateY(-1px);
+    background: var(--accent-ink);
+    border-color: var(--accent-ink);
 }
 
 .btn-block {
@@ -1689,17 +2357,18 @@ body {
 }
 
 .btn-danger {
-    background: #fbefef;
-    border: 1px solid rgba(204, 51, 51, 0.30);
-    color: #b91c1c;
-    font-weight: var(--weight-medium);
+    background: var(--danger-tint);
+    border: 1px solid var(--line);
+    color: var(--danger);
+    font-weight: var(--weight-semibold);
     font-size: var(--text-base);
     letter-spacing: 0.3px;
 }
 
 .btn-danger:hover:not(:disabled) {
-    background: rgba(204, 51, 51, 0.15);
-    border-color: rgba(204, 51, 51, 0.45);
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
 }
 
 .btn-icon {
@@ -1710,7 +2379,7 @@ body {
 .progress-bar {
     width: 100%;
     height: 4px;
-    background: var(--bg-elevated);
+    background: var(--ground);
     border-radius: 2px;
     margin-top: var(--space-2-5);
     overflow: hidden;
@@ -1718,7 +2387,7 @@ body {
 
 .progress-fill {
     height: 100%;
-    background: var(--gradient-1);
+    background: var(--accent);
     border-radius: 2px;
     width: 0%;
     transition: width .3s;
@@ -1742,7 +2411,7 @@ body {
     display: block;
     text-align: center;
     font-size: var(--text-base);
-    color: var(--text-muted);
+    color: var(--ink-2);
     margin-top: var(--space-1-5);
 }
 
@@ -1750,87 +2419,229 @@ body {
 .viewer-container {
     flex: 1;
     /* Allow the viewer to shrink below its toolbar's intrinsic width so the
-       side panels keep their readable width instead of absorbing all the
-       horizontal deficit. 360px is the hard floor (kept in sync with the
-       MIN_VIEWER constant in app.js). */
+       side pane keeps its readable width instead of absorbing all the
+       horizontal deficit. 360px is the hard floor. */
     min-width: 360px;
     display: flex;
     flex-direction: column;
     position: relative;
-    gap: var(--space-3);
-    padding: var(--space-3) var(--space-3-5);
-    background: var(--surface-inset);
-    border-radius: var(--radius-lg);
+    /* Flush, like the mockup's .pane-viewer: the toolbar is a pane header
+       with a hairline under it and the canvas fills the rest, so the box the
+       structure sits in is identical in both pane states. The border-right
+       is the one divider between the two panes. */
+    gap: 0;
+    padding: 0;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
 }
 
+/* ===== Viewer sub-tabs (row 1 of the pane header) =====
+   The mockup's .stagehead tabs: plain text on the pane's own white, the
+   active one inked and underlined with the accent. No chips, no fills —
+   the row below it already carries buttons, and two chip rows would read
+   as two toolbars rather than a tab strip over its controls. */
+.view-tabs {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: stretch;
+    gap: var(--space-5);
+    min-height: 40px;
+    padding: 0 var(--space-4-5);
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+    scrollbar-width: none;
+    z-index: 11;
+}
+
+.view-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.view-tab {
+    appearance: none;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    padding: 0;
+    margin-bottom: -1px;
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    color: var(--ink-2);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color .15s, border-color .15s;
+}
+
+.view-tab:hover {
+    color: var(--ink);
+}
+
+.view-tab.on {
+    color: var(--ink);
+    font-weight: var(--weight-semibold);
+    border-bottom-color: var(--accent);
+}
+
+.view-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+/* The viewer's pane header. One 44px row of view toggles; it wraps instead
+   of clipping on narrow viewers, and it carries the active sub-tab's own
+   controls (the .view-ctl groups) in place of the 3D groups. */
 .viewer-toolbar {
     display: flex;
-    /* Wrap to additional rows when the viewer is narrow instead of forcing a
-       huge min-content width onto the layout (the original cause of the panel
-       collapse). Groups keep white-space:nowrap so labels never break. */
+    flex: 0 0 auto;
+    min-height: 44px;
     flex-wrap: wrap;
     row-gap: var(--space-1-5);
-    justify-content: center;
+    justify-content: flex-start;
     align-items: center;
-    padding: 0.5em 1em;
-    background:
-        linear-gradient(135deg, var(--surface-bright), var(--surface-card)) padding-box,
-        linear-gradient(135deg, rgba(213, 214, 83, 0.50), rgba(170, 171, 66, 0.35)) border-box;
-    border: 2px solid transparent;
-    border-radius: var(--radius-lg);
+    padding: var(--space-1) var(--space-4-5);
+    background: var(--surface);
+    border: none;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
     z-index: 10;
-    box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .toolbar-group {
     display: flex;
-    gap: 0.25em;
+    align-items: center;
+    gap: var(--space-0-5);
     white-space: nowrap;
 }
 
 .toolbar-sep {
     width: 1px;
-    align-self: stretch;
-    margin: 0 0.6em;
-    background: linear-gradient(180deg, transparent 5%, var(--border-hover) 50%, transparent 95%);
+    height: 18px;
+    align-self: center;
+    margin: 0 var(--space-2);
+    background: var(--line);
 }
 
+/* The toggles are text, as in the mockup's pane header: the inline glyph
+   SVGs cost ~20px each and pushed the row of eleven onto a second line, and
+   a two-row header would change the canvas height below it. */
+.viewer-toolbar .toolbar-btn svg {
+    display: none;
+}
+
+/* Sized so the whole row of view toggles fits the 912px viewer pane on one
+   44px line — the pane header must not grow a second row, or the canvas
+   below it changes height. */
 .toolbar-btn {
-    padding: 0.3em 0.6em;
-    font-size: 0.85em;
-    font-family: var(--font-sans);
-    font-weight: var(--weight-bold);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
+    font-family: var(--font-ui);
+    font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
     background: transparent;
-    color: var(--text-muted);
+    color: var(--ink-2);
     border: 1px solid transparent;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     cursor: pointer;
     transition: all .15s;
     white-space: nowrap;
 }
 
 .toolbar-btn:hover {
-    color: var(--text-primary);
-    background: var(--bg-elevated);
+    color: var(--ink);
+    background: var(--ground);
 }
 
 .toolbar-btn.active {
-    color: var(--active-fg);
-    border-color: var(--active-border);
-    background: var(--active-bg);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 
 .viewer3d-canvas {
     flex: 1;
     width: 100%;
+    min-height: 0;
     position: relative;
-    background:
-        linear-gradient(135deg, var(--surface-bright), var(--surface-card)) padding-box,
-        linear-gradient(135deg, rgba(213, 214, 83, 0.50), rgba(170, 171, 66, 0.35)) border-box;
-    border: 2px solid transparent;
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    /* Flush inside the pane (the mockup's .canvas): --ground, so the scene
+       sits in a recessed field rather than a boxed card on the same white.
+       No border — the pane header's hairline is the only edge it needs. */
+    background: var(--ground);
+    border: none;
+    border-radius: 0;
     overflow: hidden;
+}
+
+/* ===== Analysis sub-tab bodies =====
+   Each fills the same box the 3D canvas does. --surface, not --ground: a
+   plot's own paper is white, so a recessed field would frame it twice. */
+.viewer-view {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: var(--space-5) var(--space-6);
+    background: var(--surface);
+}
+
+/* Intrinsic height by default: these panes scroll, so nothing in them may be
+   squashed by the flex container. */
+.viewer-view>* {
+    flex: 0 0 auto;
+}
+
+/* Plotly measures the container, so the one single-plot pane must be told to
+   fill the pane; left to itself it falls back to a fixed 450px. */
+#chemspace-view #chemspace-plot {
+    flex: 1 1 auto;
+}
+
+/* When an analysis sub-tab is active the 3D context is hidden, never torn
+   down — #viewer3d keeps its WebGL context and its scene, and so do the
+   overlays anchored over it.
+
+   The canvas is taken out of flow (so the analysis pane gets the flex:1
+   slot) but keeps a full-size box, rather than display:none. 3Dmol watches
+   its container and re-renders when it resizes; collapsed to 0×0 that render
+   floods the console with GL_INVALID_FRAMEBUFFER_OPERATION, which this
+   avoids. */
+.viewer-container.analysis-active>#viewer3d {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.viewer-container.analysis-active>.viewer-overlay,
+.viewer-container.analysis-active>.mol-2d-overlay,
+.viewer-container.analysis-active>.molstar-overlay,
+.viewer-container.analysis-active>.residue-hover-card {
+    display: none !important;
+}
+
+/* …and row 2 drops the 3D toolbar in favour of that view's own controls. */
+.viewer-container.analysis-active .viewer-toolbar>.toolbar-group:not(.view-ctl),
+.viewer-container.analysis-active .viewer-toolbar>.toolbar-sep {
+    display: none;
+}
+
+/* Sized down from the modal header's 16px: row 2 is a 44px toolbar, and the
+   toggle sits beside 12px toolbar buttons. */
+.viewer-toolbar .method-btn {
+    font-size: var(--text-xs);
+    padding: var(--space-1) var(--space-3);
+}
+
+.viewer-toolbar-note {
+    font-family: var(--font-data);
+    font-size: var(--text-xs);
+    color: var(--ink-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .viewer-overlay {
@@ -1845,29 +2656,27 @@ body {
 
 .overlay-content {
     text-align: center;
-    color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.72);
-    border: 1px solid rgba(120, 94, 1, 0.10);
-    border-radius: var(--radius-lg);
+    color: var(--ink-2);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-7) var(--space-8);
-    box-shadow: var(--shadow-md), inset 0 1px 0 rgba(255, 255, 255, 0.6);
-    backdrop-filter: blur(12px);
     max-width: 420px;
 }
 
 .overlay-content h3 {
     font-size: var(--text-2xl);
-    font-weight: var(--weight-semibold);
-    color: var(--text-secondary);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-head);
+    color: var(--ink);
     margin: var(--space-3) 0 var(--space-1-5);
-    letter-spacing: 0.3px;
 }
 
 .overlay-content p {
     font-size: var(--text-lg);
     max-width: 320px;
     line-height: var(--leading-prose);
-    color: var(--text-muted);
+    color: var(--ink-2);
 }
 
 /* ===== MOLSTAR OVERLAY ===== */
@@ -1877,9 +2686,9 @@ body {
     z-index: 20;
     display: flex;
     flex-direction: column;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius);
     overflow: hidden;
-    background: var(--bg-primary);
+    background: var(--ground);
 }
 
 .molstar-overlay-header {
@@ -1887,8 +2696,8 @@ body {
     align-items: center;
     justify-content: space-between;
     padding: var(--space-1-5) var(--space-3);
-    background: var(--bg-primary);
-    border-bottom: 1px solid var(--border);
+    background: var(--ground);
+    border-bottom: 1px solid var(--line);
     flex-shrink: 0;
     z-index: 1;
 }
@@ -1896,9 +2705,9 @@ body {
 .molstar-overlay-title {
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    color: var(--text-primary);
+    color: var(--ink);
     letter-spacing: 0.5px;
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
 }
 
 .molstar-close-btn {
@@ -1907,31 +2716,31 @@ body {
     justify-content: center;
     width: 28px;
     height: 28px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     background: transparent;
-    color: var(--text-secondary);
+    color: var(--ink-2);
     cursor: pointer;
     transition: all 0.15s;
 }
 
 .molstar-close-btn:hover {
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    border-color: var(--border-hover);
+    background: var(--ground);
+    color: var(--ink);
+    border-color: var(--ink-3);
 }
 
 .molstar-frame {
     flex: 1;
     width: 100%;
     border: none;
-    background: var(--bg-primary);
+    background: var(--ground);
 }
 
 .toolbar-btn.molstar-active {
-    color: var(--active-fg);
-    border-color: var(--active-border);
-    background: var(--active-bg);
+    color: var(--accent-ink);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 
 .viewer-container.molstar-freeze .viewer-toolbar .toolbar-btn:not(#btn-molstar) {
@@ -1947,9 +2756,9 @@ body {
 }
 
 .result-card {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-2-5) var(--space-3);
     cursor: pointer;
     transition: all .2s;
@@ -1966,18 +2775,22 @@ button.result-card {
 }
 
 .result-card:hover {
-    border-color: var(--lavender-dark);
-    background: var(--lavender-glow);
+    background: var(--ground);
 }
 
+/* PRIISM's selected-row device: an inset 3px accent bar on an accent-tint
+   field. Inset, so it is a mark on the surface and not elevation. */
 .result-card.active {
-    border-color: var(--lavender);
-    box-shadow: 0 0 0 1px var(--lavender-dark), 0 0 12px rgba(223, 198, 246, .12);
+    border-color: var(--accent);
+    background: var(--accent-tint);
+    box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* ── Original ligand card (right panel) ── */
 .original-ligand-card {
-    border-left: 3px solid #c9943c;
+    /* --reference, not --warning: this card is a reference, not a problem
+       state. app.js's original-ligand chart series reads the same token. */
+    border-left: 3px solid var(--reference);
     padding-left: var(--space-2-5);
 }
 
@@ -1991,7 +2804,7 @@ button.result-card {
 
 /* ── Reference ligand card (right panel) ── */
 .ref-ligand-card {
-    border-left: 3px solid var(--lavender-dark);
+    border-left: 3px solid var(--accent);
     padding-left: var(--space-2-5);
 }
 
@@ -2008,7 +2821,7 @@ button.result-card {
 .ref-card-2d svg {
     max-width: 100%;
     height: auto;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
 }
 
 .result-card-checkbox {
@@ -2017,7 +2830,7 @@ button.result-card {
     height: 14px;
     margin-top: var(--space-1);
     cursor: pointer;
-    accent-color: var(--lavender-deeper);
+    accent-color: var(--accent);
 }
 
 .result-card-content {
@@ -2035,20 +2848,21 @@ button.result-card {
 .result-title {
     font-size: var(--text-lg);
     font-weight: var(--weight-semibold);
-    color: var(--text-primary);
+    color: var(--ink);
 }
 
 .result-badge {
     font-size: var(--text-sm);
     padding: var(--space-0-5) var(--space-2);
-    border-radius: 4px;
-    font-family: var(--font-mono);
+    border-radius: 3px;
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
 }
 
 .result-smiles {
     font-size: var(--text-sm);
-    font-family: var(--font-mono);
-    color: var(--text-muted);
+    font-family: var(--font-data);
+    color: var(--ink-2);
     word-break: break-all;
     line-height: var(--leading-snug);
     max-height: 40px;
@@ -2064,11 +2878,11 @@ button.result-card {
     gap: var(--space-1) var(--space-3);
     margin-top: var(--space-1-5);
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
 }
 
 .result-props span {
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
 }
 
 .results-placeholder {
@@ -2084,7 +2898,7 @@ button.result-card {
     padding: var(--space-1-5) var(--space-1);
     font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    color: var(--text-secondary);
+    color: var(--ink-2);
 }
 
 .round-dot {
@@ -2103,25 +2917,25 @@ button.result-card {
 .round-count {
     font-weight: var(--weight-regular);
     font-size: var(--text-xs);
-    color: var(--text-muted);
+    color: var(--ink-2);
     margin-left: auto;
 }
 
 .round-header-collapsible {
     cursor: pointer;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     padding: var(--space-1-5) var(--space-2);
     transition: background .15s;
 }
 
 .round-header-collapsible:hover {
-    background: var(--lavender-glow);
+    background: var(--accent-tint);
 }
 
 .round-chevron {
     font-size: var(--text-2xs);
     transition: transform .2s;
-    color: var(--text-muted);
+    color: var(--ink-2);
 }
 
 .round-header-collapsible:not(.collapsed) .round-chevron {
@@ -2130,7 +2944,7 @@ button.result-card {
 
 .prev-round-section {
     margin-top: var(--space-1-5);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
     padding-top: var(--space-0-5);
 }
 
@@ -2153,14 +2967,11 @@ button.result-card {
 
 /* ───── Generation failure card (standalone panel-section) ───── */
 #generation-failure-card {
-    background:
-        linear-gradient(var(--surface-card), var(--surface-card)) padding-box,
-        linear-gradient(135deg, rgba(224, 85, 85, 0.35), rgba(180, 90, 90, 0.20)) border-box;
-    border: 1px solid transparent;
+    background: var(--danger-tint);
 }
 
 #generation-failure-card .section-title {
-    color: #c0392b;
+    color: var(--danger);
 }
 
 .failure-card-body {
@@ -2174,7 +2985,7 @@ button.result-card {
 
 .failure-card-message {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     max-width: 340px;
     line-height: var(--leading-text);
     margin: 0;
@@ -2183,7 +2994,7 @@ button.result-card {
 
 .failure-card-advice {
     font-size: var(--text-xs);
-    color: var(--text-muted);
+    color: var(--ink-2);
     max-width: 340px;
     line-height: var(--leading-text);
     margin: var(--space-1) 0 0;
@@ -2197,14 +3008,14 @@ button.result-card {
 
 /* ───── Result card error placeholder ───── */
 .result-card-error {
-    opacity: 0.5;
-    border-left: 3px solid #e05555;
+    opacity: 0.6;
+    border-left: 3px solid var(--danger);
 }
 
 /* ───── AL round selection checkboxes ───── */
 .al-round-sel-label {
     font-size: var(--text-sm);
-    color: var(--text-secondary);
+    color: var(--ink-2);
     margin-bottom: var(--space-2);
 }
 
@@ -2215,21 +3026,7 @@ button.result-card {
     font-size: var(--text-sm);
     padding: var(--space-1) 0;
     cursor: pointer;
-    color: var(--text-primary);
-}
-
-/* ===== FOOTER ===== */
-.footer {
-    height: 32px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--text-sm);
-    color: var(--text-muted);
-    background: var(--bg-secondary);
-    border-top: 1px solid var(--border);
-    backdrop-filter: blur(12px);
-    letter-spacing: 0.3px;
+    color: var(--ink);
 }
 
 /* ===== UTILITIES ===== */
@@ -2246,12 +3043,12 @@ button.result-card {
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba(120, 94, 1, 0.18);
+    background: var(--line);
     border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: rgba(120, 94, 1, 0.30);
+    background: var(--ink-3);
 }
 
 @keyframes atom-selected {
@@ -2274,33 +3071,42 @@ button.result-card {
     bottom: 50px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(255, 255, 255, 0.95);
-    color: var(--text-primary);
+    background: var(--surface);
+    color: var(--ink);
     padding: var(--space-2-5) var(--space-5-5);
-    border-radius: var(--radius-md);
-    font-size: var(--text-xl);
-    box-shadow: var(--shadow-lg);
+    border-radius: var(--radius);
+    font-size: var(--text-md);
     z-index: 1000;
     animation: toast-in .3s ease;
-    border: 1px solid var(--border);
-    backdrop-filter: blur(8px);
+    border: 1px solid var(--line);
 }
 
+/* PRIISM's .status-error pattern: the semantic colour carries both the
+   text and its own tint field, with the 3px band naming the kind. */
 .toast.toast-success {
     border-left: 3px solid var(--success);
+    background: var(--success-tint);
+    color: var(--success);
 }
 
 .toast.toast-error {
-    border-left: 3px solid var(--error);
+    border-left: 3px solid var(--danger);
+    background: var(--danger-tint);
+    color: var(--danger);
 }
 
 .toast.toast-warning {
     border-left: 3px solid var(--warning);
+    background: var(--warning-tint);
+    color: var(--warning);
 }
 
 .toast.toast-info {
     border-left: 3px solid var(--accent);
+    background: var(--accent-tint);
+    color: var(--accent-ink);
 }
+
 
 @keyframes toast-in {
     from {
@@ -2315,18 +3121,34 @@ button.result-card {
 }
 
 /* Responsive */
-/* The three-column layout stays continuously responsive from very wide
-   screens down to ~1025px via the clamp() on .panel and the viewer's
-   min-width:0-style shrink — no per-width panel overrides needed. */
+/* The two-pane layout stays continuously responsive from very wide screens
+   down to ~1180px: the viewer is flex:1 and absorbs the deficit first, the
+   side pane holding at its 560px clamp floor. */
+
+/* Below ~1180 the side pane's two- and three-column field rows stop being
+   readable, so they collapse and the pane becomes the scrolling region. */
+@media (max-width:1180px) {
+    .field-grid {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .filter-grid,
+    .file-grid,
+    #setup-pane .mode-selector,
+    .current-round-body,
+    .prev-round-body {
+        grid-template-columns: 1fr;
+    }
+}
 
 /* Tablet / small laptop: stack into a single vertically-scrolling column.
    The viewer gets an explicit height so the 3D canvas never collapses, and
-   the (now meaningless) horizontal resize handles are hidden. */
+   the stage switch becomes the primary navigation. */
 @media (max-width:1024px) {
     .main-container {
         flex-direction: column;
         overflow-y: auto;
-        gap: var(--space-3);
+        gap: 0;
     }
 
     .panel {
@@ -2335,14 +3157,17 @@ button.result-card {
         max-height: none;
     }
 
+    /* Stacked, the viewer's border-right no longer divides anything, so the
+       hairline moves onto the blocks themselves — separation stays a line,
+       never a gap. */
+    .main-container>*+* {
+        border-top: 1px solid var(--line);
+    }
+
     .viewer-container {
         min-width: 0;
         min-height: 62vh;
-    }
-
-    .panel-resize-handle,
-    .panel-resize-handle-left {
-        display: none;
+        border-right: none;
     }
 }
 
@@ -2358,8 +3183,7 @@ button.result-card {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: var(--bg-primary);
-    background-image: linear-gradient(135deg, rgba(223, 198, 246, 0.15) 0%, rgba(213, 214, 83, 0.10) 100%);
+    background: var(--ground);
     animation: landingFadeIn 0.5s ease;
     overflow-y: auto;
     padding: var(--space-10) var(--space-4);
@@ -2376,67 +3200,73 @@ button.result-card {
 }
 
 .landing-page.fade-out {
-    animation: landingFadeOut 0.45s ease forwards;
+    animation: landingFadeOut 0.35s ease forwards;
 }
 
 @keyframes landingFadeOut {
     from {
         opacity: 1;
-        transform: scale(1);
     }
 
     to {
         opacity: 0;
-        transform: scale(1.02);
     }
 }
 
 .landing-card {
     width: 520px;
     max-width: 92vw;
-    background: var(--bg-card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
-    padding: var(--space-10) var(--space-9) var(--space-8);
-    box-shadow: var(--shadow-lg);
-    backdrop-filter: blur(16px);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: var(--space-9) var(--space-8) var(--space-7);
     text-align: center;
 }
 
+/* The landing page has room for the whole lockup: wordmark over
+   expansion, both in ink. */
 .landing-logo {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: var(--space-3-5);
-    margin-bottom: var(--space-1-5);
+    gap: var(--space-1-5);
+    margin-bottom: var(--space-3);
 }
 
 .landing-title {
     font-size: var(--text-5xl);
-    font-weight: var(--weight-bold);
-    letter-spacing: 3px;
-    background: var(--gradient-1);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
+    font-weight: var(--weight-black);
+    font-stretch: var(--stretch-brand);
+    letter-spacing: 0.02em;
+    line-height: var(--leading-none);
+    color: var(--ink);
+}
+
+.landing-logo .brand-full {
+    font-size: var(--text-sm);
+    white-space: normal;
+    overflow: visible;
+    text-align: center;
 }
 
 .landing-subtitle {
-    font-size: var(--text-xl);
-    color: var(--text-muted);
+    font-size: var(--text-md);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
     margin-bottom: 0;
 }
 
 .landing-divider {
     height: 1px;
-    background: var(--border);
+    background: var(--line);
     margin: var(--space-6) 0 var(--space-5);
 }
 
 .landing-section-title {
     font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--text-muted);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-label);
+    color: var(--ink);
     text-transform: uppercase;
     letter-spacing: 1.2px;
     margin-bottom: var(--space-3-5);
@@ -2455,27 +3285,27 @@ button.result-card {
     align-items: flex-start;
     gap: var(--space-2-5);
     padding: var(--space-3) var(--space-3-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     cursor: pointer;
     transition: all 0.2s;
-    background: var(--bg-input);
+    background: var(--surface);
     text-align: left;
 }
 
 .landing-option:hover {
-    border-color: var(--lavender-dark);
-    background: var(--lavender-glow);
+    border-color: var(--ink-3);
+    background: var(--ground);
 }
 
 .landing-option:has(input:checked) {
-    border-color: var(--lavender);
-    background: rgba(223, 198, 246, 0.12);
-    box-shadow: 0 0 0 1px var(--lavender-dark);
+    border-color: var(--accent);
+    background: var(--accent-tint);
+    box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .landing-option input[type="radio"] {
-    accent-color: var(--lavender-deeper);
+    accent-color: var(--accent);
     margin-top: var(--space-0-5);
     flex-shrink: 0;
 }
@@ -2487,14 +3317,14 @@ button.result-card {
 }
 
 .landing-option-label {
-    font-size: var(--text-xl);
+    font-size: var(--text-md);
     font-weight: var(--weight-semibold);
-    color: var(--text-primary);
+    color: var(--ink);
 }
 
 .landing-option-desc {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     line-height: var(--leading-snug);
 }
 
@@ -2508,7 +3338,7 @@ button.result-card {
     display: block;
     font-size: var(--text-base);
     font-weight: var(--weight-medium);
-    color: var(--text-muted);
+    color: var(--ink-2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
     margin-bottom: var(--space-1-5);
@@ -2517,17 +3347,17 @@ button.result-card {
 .landing-select {
     width: 100%;
     padding: var(--space-2-5) var(--space-3-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
-    background: var(--bg-input);
-    color: var(--text-primary);
-    font-family: var(--font-sans);
-    font-size: var(--text-xl);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-md);
     cursor: pointer;
     transition: border-color 0.2s;
     appearance: none;
     -webkit-appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23857693' d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238592A1' d='M2 4l4 4 4-4'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 12px center;
     background-size: 12px;
@@ -2536,8 +3366,8 @@ button.result-card {
 
 .landing-select:focus {
     outline: none;
-    border-color: var(--lavender);
-    box-shadow: 0 0 0 2px var(--lavender-glow);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
 .landing-select:disabled {
@@ -2548,8 +3378,8 @@ button.result-card {
 /* Status */
 .landing-status {
     padding: var(--space-2-5) var(--space-3-5);
-    border-radius: var(--radius-md);
-    font-size: var(--text-lg);
+    border-radius: var(--radius);
+    font-size: var(--text-base);
     margin-bottom: var(--space-3-5);
     display: flex;
     align-items: center;
@@ -2557,27 +3387,27 @@ button.result-card {
 }
 
 .landing-status.status-loading {
-    background: var(--amber-glow);
-    color: var(--amber);
-    border: 1px solid rgba(120, 94, 1, 0.2);
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+    border: 1px solid var(--line);
 }
 
 .landing-status.status-success {
-    background: var(--success-bg);
+    background: var(--success-tint);
     color: var(--success);
-    border: 1px solid rgba(127, 128, 49, 0.2);
+    border: 1px solid var(--line);
 }
 
 .landing-status.status-error {
-    background: rgba(204, 51, 51, 0.08);
-    color: var(--error);
-    border: 1px solid rgba(204, 51, 51, 0.2);
+    background: var(--danger-tint);
+    color: var(--danger);
+    border: 1px solid var(--line);
 }
 
 .landing-launch {
     margin-top: var(--space-1);
     margin-bottom: var(--space-4);
-    font-size: var(--text-xl);
+    font-size: var(--text-md);
     padding: var(--space-3) var(--space-3-5);
     letter-spacing: 0.8px;
     font-weight: var(--weight-semibold);
@@ -2586,13 +3416,14 @@ button.result-card {
 
 .landing-footer-text {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     margin: 0;
 }
 
 .landing-footer-text code {
-    font-family: var(--font-mono);
-    background: var(--bg-elevated);
+    font-family: var(--font-data);
+    background: var(--ground);
+    border: 1px solid var(--line);
     padding: var(--space-px) var(--space-1-5);
     border-radius: 3px;
     font-size: var(--text-sm);
@@ -2613,24 +3444,16 @@ button.result-card {
 .landing-or-divider::after {
     content: '';
     flex: 1;
-    height: 2px;
-    border-radius: 1px;
-    background: linear-gradient(90deg, transparent, var(--lavender) 40%, var(--chartreuse) 100%);
-}
-
-.landing-or-divider::before {
-    background: linear-gradient(90deg, transparent, var(--lavender));
-}
-
-.landing-or-divider::after {
-    background: linear-gradient(90deg, var(--lavender), transparent);
+    height: 1px;
+    background: var(--line);
 }
 
 .landing-or-divider span {
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
+    font-stretch: var(--stretch-label);
     text-transform: uppercase;
     letter-spacing: 0.1em;
-    color: var(--lavender-dark);
+    color: var(--ink-2);
     font-weight: var(--weight-semibold);
 }
 
@@ -2641,14 +3464,14 @@ button.result-card {
 
 .landing-restore-desc {
     font-size: var(--text-base);
-    color: var(--text-muted);
+    color: var(--ink-2);
     margin-bottom: var(--space-3);
 }
 
 .landing-restore-dropzone {
     position: relative;
-    border: 2px dashed var(--lavender-dark);
-    border-radius: 10px;
+    border: 1px dashed var(--line);
+    border-radius: var(--radius);
     padding: var(--space-6) var(--space-4);
     cursor: pointer;
     transition: border-color 0.2s, background 0.2s;
@@ -2660,23 +3483,22 @@ button.result-card {
 
 .landing-restore-dropzone:hover,
 .landing-restore-dropzone.drag-over {
-    border-color: var(--lavender);
-    background: var(--lavender-glow);
+    border-color: var(--accent);
+    background: var(--accent-tint);
 }
 
 .landing-restore-icon {
-    opacity: 0.45;
-    color: var(--lavender-dark);
+    color: var(--ink-3);
 }
 
 .landing-restore-text {
     font-size: var(--text-base);
-    color: var(--text-muted);
+    color: var(--ink-2);
 }
 
 .landing-restore-text code {
-    font-family: var(--font-mono);
-    background: var(--bg-elevated);
+    font-family: var(--font-data);
+    background: var(--ground);
     padding: var(--space-px) var(--space-1-5);
     border-radius: 3px;
     font-size: var(--text-sm);
@@ -2704,30 +3526,30 @@ button.result-card {
     align-items: center;
     gap: var(--space-2-5);
     padding: var(--space-3) var(--space-3-5);
-    border: 2px solid var(--border);
-    border-radius: var(--radius-lg);
-    background: var(--bg-elevated);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
     cursor: pointer;
     font: inherit;
     color: inherit;
-    transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 
 .workflow-card:hover {
-    border-color: var(--accent);
-    background: rgba(223, 198, 246, 0.06);
+    border-color: var(--ink-3);
+    background: var(--ground);
 }
 
 .workflow-card.selected {
     border-color: var(--accent);
-    background: rgba(223, 198, 246, 0.10);
-    box-shadow: 0 0 0 3px rgba(223, 198, 246, 0.15);
+    background: var(--accent-tint);
+    box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .workflow-card.selected .workflow-card-icon {
-    background: rgba(223, 198, 246, 0.20);
-    border-color: var(--lavender-dark);
-    color: var(--lavender-dark);
+    background: var(--surface);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 .workflow-card-icon {
@@ -2736,13 +3558,13 @@ button.result-card {
     justify-content: center;
     width: 36px;
     height: 36px;
-    border-radius: 8px;
-    background: var(--lavender-glow);
-    border: 1px solid rgba(120, 94, 1, 0.08);
+    border-radius: var(--radius);
+    background: var(--ground);
+    border: 1px solid var(--line);
     flex-shrink: 0;
     font-size: 0;
     line-height: var(--leading-none);
-    color: var(--lavender-deeper);
+    color: var(--ink-2);
 }
 
 .workflow-card-body {
@@ -2753,13 +3575,13 @@ button.result-card {
 
 .workflow-card-title {
     font-weight: var(--weight-semibold);
-    font-size: var(--text-lg);
-    color: var(--text-primary);
+    font-size: var(--text-md);
+    color: var(--ink);
 }
 
 .workflow-card-desc {
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     line-height: var(--leading-tight);
 }
 
@@ -2775,19 +3597,19 @@ button.result-card {
 .smiles-input-row .input-text {
     flex: 1;
     min-width: 0;
-    font-family: var(--font-mono);
+    font-family: var(--font-data);
     font-size: var(--text-base);
     padding: var(--space-1-5) var(--space-2-5);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
     outline: none;
 }
 
 .smiles-input-row .input-text:focus {
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(223, 198, 246, 0.15);
+    box-shadow: 0 0 0 3px var(--accent-tint);
 }
 
 .smiles-file-row {
@@ -2812,10 +3634,10 @@ button.result-card {
 .conformer-select {
     width: 100%;
     padding: var(--space-1-5) var(--space-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
     font-size: var(--text-base);
     cursor: pointer;
     outline: none;
@@ -2865,11 +3687,11 @@ button.result-card {
 .save-status {
     margin-top: var(--space-2);
     padding: var(--space-1-5) var(--space-2-5);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     font-size: var(--text-base);
-    background: var(--success-bg);
+    background: var(--success-tint);
     color: var(--success);
-    border: 1px solid rgba(127, 128, 49, 0.2);
+    border: 1px solid var(--line);
 }
 
 /* ── Active Learning Card Overlay (matches landing-card style) ── */
@@ -2880,8 +3702,8 @@ button.result-card {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(58, 50, 56, 0.45);
-    backdrop-filter: blur(4px);
+    /* --ink at 45%; rgba() cannot take a var() channel. */
+    background: rgba(24, 33, 44, 0.45);
     animation: modal-fade-in 0.2s ease;
 }
 
@@ -2892,32 +3714,31 @@ button.result-card {
 .al-card {
     width: 420px;
     max-width: 92vw;
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: var(--space-8) var(--space-8) var(--space-7);
-    box-shadow: var(--shadow-lg);
     text-align: center;
     animation: modal-slide-in 0.25s ease;
 }
 
 .al-card-subtitle {
-    font-size: var(--text-xl);
-    color: var(--text-muted);
+    font-size: var(--text-md);
+    color: var(--ink-2);
     line-height: var(--leading-normal);
     margin-bottom: 0;
 }
 
 .al-card-desc {
     font-size: var(--text-md);
-    color: var(--text-muted);
+    color: var(--ink-2);
     line-height: var(--leading-normal);
     margin-bottom: 0;
 }
 
 .al-card-divider {
     height: 1px;
-    background: var(--border);
+    background: var(--line);
     margin: var(--space-4-5) 0 var(--space-4);
 }
 
@@ -2926,15 +3747,15 @@ button.result-card {
     margin: var(--space-3-5) auto 0;
     background: none;
     border: none;
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-base);
     cursor: pointer;
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
     transition: color 0.15s;
 }
 
 .al-card-close:hover {
-    color: var(--text-primary);
+    color: var(--ink);
 }
 
 /* Rotating molecule animation */
@@ -2961,8 +3782,8 @@ button.result-card {
 /* AL progress bar */
 .al-progress-track {
     width: 100%;
-    background: rgba(0, 0, 0, 0.06);
-    border-radius: 6px;
+    background: var(--ground);
+    border-radius: 4px;
     height: 8px;
     overflow: hidden;
 }
@@ -2970,8 +3791,8 @@ button.result-card {
 .al-progress-fill {
     width: 0%;
     height: 100%;
-    background: var(--gradient-1);
-    border-radius: 6px;
+    background: var(--accent);
+    border-radius: 4px;
     transition: width 0.5s;
 }
 
@@ -2988,17 +3809,19 @@ button.result-card {
 }
 
 .al-phase-label {
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
-    color: var(--text-secondary);
+    font-stretch: var(--stretch-label);
+    color: var(--ink-2);
     text-transform: uppercase;
     letter-spacing: 0.5px;
 }
 
 .al-phase-pct {
     font-size: var(--text-sm);
-    font-family: var(--font-mono);
-    color: var(--text-muted);
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-2);
 }
 
 .al-phase-section.completed .al-progress-fill {
@@ -3006,12 +3829,14 @@ button.result-card {
     opacity: 0.6;
 }
 
+/* A completed phase steps back one ink level from the live phases (which are
+   --ink-2). Both halves had collapsed onto the base colour. */
 .al-phase-section.completed .al-phase-label {
-    color: var(--text-muted);
+    color: var(--ink-3);
 }
 
 .al-phase-section.completed .al-phase-pct {
-    color: var(--text-muted);
+    color: var(--ink-3);
 }
 
 /* Extra-small button */
@@ -3047,33 +3872,33 @@ button.result-card {
     border: none;
     padding: var(--space-1) var(--space-2-5);
     font-size: var(--text-sm);
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
     font-weight: var(--weight-medium);
-    color: var(--text-muted);
+    color: var(--ink-2);
     cursor: pointer;
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius);
     transition: all 0.15s;
 }
 
 .mol-2d-tab:hover {
-    color: var(--text-primary);
-    background: var(--bg-elevated);
+    color: var(--ink);
+    background: var(--ground);
 }
 
 .mol-2d-tab.active {
-    color: var(--active-fg);
-    background: var(--active-bg);
+    color: var(--accent-ink);
+    background: var(--accent-tint);
 }
 
 /* ===== Inpainting Legend ===== */
 .inpainting-legend {
     margin-top: var(--space-2);
     padding: var(--space-2) var(--space-2-5);
-    background: var(--bg-elevated);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
+    background: var(--ground);
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
     font-size: var(--text-base);
-    color: var(--text-secondary);
+    color: var(--ink-2);
 }
 
 .inpainting-legend.hidden {
@@ -3116,8 +3941,8 @@ button.result-card {
     display: flex;
     align-items: center;
     justify-content: center;
-    background: rgba(58, 50, 56, 0.45);
-    backdrop-filter: blur(4px);
+    /* --ink at 45%; rgba() cannot take a var() channel. */
+    background: rgba(24, 33, 44, 0.45);
     animation: modal-fade-in 0.2s ease;
 }
 
@@ -3136,10 +3961,9 @@ button.result-card {
 }
 
 .modal-content {
-    background: var(--bg-primary);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-lg);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -3174,29 +3998,29 @@ button.result-card {
     align-items: center;
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6);
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-elevated);
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
     flex-shrink: 0;
 }
 
 .modal-title {
-    font-size: var(--text-2xl);
-    font-weight: var(--weight-semibold);
-    color: var(--text-primary);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-head);
+    color: var(--ink);
     margin: 0;
     white-space: nowrap;
-    letter-spacing: 0.3px;
 }
 
 .modal-close {
     margin-left: auto;
     background: none;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     width: 32px;
     height: 32px;
     font-size: var(--text-2xl);
-    color: var(--text-muted);
+    color: var(--ink-2);
     cursor: pointer;
     display: flex;
     align-items: center;
@@ -3206,9 +4030,9 @@ button.result-card {
 }
 
 .modal-close:hover {
-    background: #fbefef;
-    border-color: rgba(204, 51, 51, 0.3);
-    color: #b91c1c;
+    background: var(--danger-tint);
+    border-color: var(--danger);
+    color: var(--danger);
 }
 
 .modal-body {
@@ -3223,7 +4047,7 @@ button.result-card {
     justify-content: center;
     gap: var(--space-3);
     padding: var(--space-15) var(--space-5);
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-xl);
 }
 
@@ -3234,7 +4058,7 @@ button.result-card {
 .modal-error {
     text-align: center;
     padding: var(--space-10) var(--space-5);
-    color: var(--error);
+    color: var(--danger);
     font-size: var(--text-xl);
     grid-column: 1 / -1;
 }
@@ -3242,8 +4066,8 @@ button.result-card {
 .spinner {
     width: 24px;
     height: 24px;
-    border: 3px solid var(--border);
-    border-top-color: var(--lavender);
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.7s linear infinite;
 }
@@ -3258,8 +4082,8 @@ button.result-card {
 .method-toggle {
     display: flex;
     gap: 0;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     overflow: hidden;
 }
 
@@ -3267,11 +4091,11 @@ button.result-card {
     padding: var(--space-1-5) var(--space-4);
     font-size: var(--text-lg);
     font-weight: var(--weight-medium);
-    font-family: var(--font-mono);
-    background: var(--bg-input);
+    font-family: var(--font-data);
+    background: var(--surface);
     border: none;
-    border-right: 1px solid var(--border);
-    color: var(--text-secondary);
+    border-right: 1px solid var(--line);
+    color: var(--ink-2);
     cursor: pointer;
     transition: all 0.15s;
 }
@@ -3281,13 +4105,13 @@ button.result-card {
 }
 
 .method-btn:hover {
-    background: var(--lavender-glow);
-    color: var(--text-primary);
+    background: var(--ground);
+    color: var(--ink);
 }
 
 .method-btn.active {
-    background: var(--lavender);
-    color: var(--text-primary);
+    background: var(--accent);
+    color: #fff;
     font-weight: var(--weight-semibold);
 }
 
@@ -3305,9 +4129,9 @@ button.result-card {
 }
 
 .propspace-cell {
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--ground);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     overflow: hidden;
 }
 
@@ -3325,9 +4149,9 @@ button.result-card {
 }
 
 .affinity-plot-wrapper {
-    background: var(--bg-elevated);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--ground);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     overflow: hidden;
     display: flex;
     flex-direction: column;
@@ -3335,10 +4159,10 @@ button.result-card {
 
 .affinity-plot-title {
     padding: var(--space-2-5) var(--space-3-5) var(--space-1-5);
-    font-size: var(--text-lg);
-    font-weight: var(--weight-semibold);
-    color: var(--text-primary);
-    letter-spacing: 0.02em;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-head);
+    color: var(--ink);
 }
 
 .affinity-plot {
@@ -3353,11 +4177,11 @@ button.result-card {
     gap: var(--space-2-5);
     margin-bottom: var(--space-3-5);
     padding: var(--space-2-5) var(--space-3-5);
-    background: var(--chartreuse-bg);
-    border: 1px solid var(--chartreuse-dark);
-    border-radius: var(--radius-md);
-    font-size: var(--text-md);
-    color: var(--text-primary);
+    background: var(--accent-tint);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font-size: var(--text-base);
+    color: var(--ink);
 }
 
 .affinity-ref-icon {
@@ -3373,8 +4197,8 @@ button.result-card {
     display: block;
     margin-top: var(--space-0-5);
     font-size: var(--text-base);
-    color: var(--text-muted);
-    font-family: var(--font-mono);
+    color: var(--ink-2);
+    font-family: var(--font-data);
 }
 
 /* Ref-affinity badge shown inside ligand info card */
@@ -3384,11 +4208,12 @@ button.result-card {
     padding: var(--space-px) var(--space-2);
     font-size: var(--text-base);
     font-weight: var(--weight-semibold);
-    color: var(--chartreuse-dark);
-    background: var(--chartreuse-bg);
-    border: 1px solid var(--chartreuse-dark);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-mono);
+    color: var(--accent-ink);
+    background: var(--accent-tint);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 900px) {
@@ -3411,40 +4236,42 @@ button.result-card {
 }
 
 .prop-table tr {
-    border-bottom: 1px solid rgba(120, 94, 1, 0.06);
+    border-bottom: 1px solid var(--line);
 }
 
 .prop-table tr:nth-child(even):not(.prop-group-header) {
-    background: rgba(223, 198, 246, 0.06);
+    background: var(--ground);
 }
 
 .prop-group-header td {
     padding: var(--space-2) var(--space-1-5) var(--space-1);
     font-size: var(--text-sm);
     font-weight: var(--weight-bold);
+    font-stretch: var(--stretch-label);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--text-muted);
-    border-bottom: 2px solid var(--border);
+    color: var(--ink);
+    border-bottom: 1px solid var(--ink-3);
 }
 
 .prop-name {
     padding: var(--space-1-5) var(--space-1-5);
-    color: var(--text-secondary);
-    font-family: var(--font-sans);
+    color: var(--ink-2);
+    font-family: var(--font-ui);
     white-space: nowrap;
 }
 
 .prop-value {
     padding: var(--space-1-5) var(--space-1-5);
     text-align: right;
-    font-family: var(--font-mono);
-    color: var(--text-primary);
+    font-family: var(--font-data);
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
     font-weight: var(--weight-medium);
 }
 
 .prop-alert {
-    color: var(--error);
+    color: var(--danger);
     font-weight: var(--weight-semibold);
 }
 
@@ -3487,9 +4314,9 @@ button.result-card {
 
 /* ===== Predicted Affinity Panel ===== */
 .rank-select-controls {
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     overflow: hidden;
 }
 
@@ -3501,17 +4328,17 @@ button.result-card {
     padding: var(--space-2) var(--space-3);
     background: none;
     border: none;
-    color: var(--text-primary);
+    color: var(--ink);
     font-size: var(--text-base);
     font-weight: var(--weight-semibold);
-    font-family: var(--font-sans);
+    font-family: var(--font-ui);
     cursor: pointer;
     transition: background 0.15s ease;
     letter-spacing: 0.3px;
 }
 
 .affinity-panel-toggle:hover {
-    background: var(--bg-elevated);
+    background: var(--ground);
 }
 
 .affinity-panel-toggle-icon {
@@ -3521,7 +4348,7 @@ button.result-card {
 .affinity-panel-chevron {
     margin-left: auto;
     font-size: var(--text-sm);
-    color: var(--text-muted);
+    color: var(--ink-2);
     transition: transform 0.2s ease;
 }
 
@@ -3531,7 +4358,7 @@ button.result-card {
 
 .affinity-panel-body {
     padding: var(--space-2) var(--space-3) var(--space-2-5);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .affinity-panel-body .rank-select-row {
@@ -3549,7 +4376,7 @@ button.result-card {
 
 .affinity-rank-section {
     padding-top: var(--space-2);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .affinity-rank-section .rank-select-row {
@@ -3572,11 +4399,11 @@ button.result-card {
     flex: 1;
     padding: var(--space-1) var(--space-2);
     font-size: var(--text-md);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-data);
 }
 
 .input-sm {
@@ -3584,11 +4411,11 @@ button.result-card {
     flex: 0 0 60px;
     padding: var(--space-1) var(--space-2);
     font-size: var(--text-md);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg-elevated);
-    color: var(--text-primary);
-    font-family: var(--font-mono);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--font-data);
 }
 
 /* Strong divider between guidance and database loaders */
@@ -3606,14 +4433,14 @@ button.result-card {
 
 .model-card-label {
     font-size: var(--text-md);
-    color: var(--text-secondary);
+    color: var(--ink-2);
     white-space: nowrap;
 }
 
 .model-card-name {
     font-size: var(--text-md);
-    font-family: var(--font-mono);
-    color: var(--text-primary);
+    font-family: var(--font-data);
+    color: var(--ink);
     font-weight: var(--weight-medium);
     word-break: break-all;
 }
@@ -3638,7 +4465,7 @@ button.result-card {
 .model-save-expand {
     margin-top: var(--space-2-5);
     padding-top: var(--space-2-5);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .model-save-row {
@@ -3656,19 +4483,19 @@ button.result-card {
 .model-save-status {
     margin-top: var(--space-2);
     font-size: var(--text-sm);
-    color: var(--lavender);
+    color: var(--success);
     font-weight: var(--weight-medium);
 }
 
 .model-save-status.error {
-    color: var(--error);
+    color: var(--danger);
 }
 
 /* Inline load expansion */
 .model-load-expand {
     margin-top: var(--space-2-5);
     padding-top: var(--space-2-5);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
 }
 
 .model-load-list {
@@ -3682,9 +4509,10 @@ button.result-card {
 .model-load-group-title {
     font-size: var(--text-2xs);
     font-weight: var(--weight-semibold);
+    font-stretch: var(--stretch-label);
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--text-muted);
+    color: var(--ink-2);
     padding: var(--space-1-5) 0 var(--space-0-5);
 }
 
@@ -3694,25 +4522,25 @@ button.result-card {
     text-align: left;
     padding: var(--space-2-5) var(--space-3-5);
     font-size: var(--text-base);
-    font-family: var(--font-mono);
-    color: var(--text-primary);
-    background: var(--bg-input);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+    font-family: var(--font-data);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     cursor: pointer;
     transition: all 0.15s;
 }
 
 .model-load-item:hover {
-    background: var(--lavender-bg);
-    border-color: var(--lavender);
-    color: #6a4d8a;
+    background: var(--ground);
+    border-color: var(--ink-3);
 }
 
 .model-load-item.active-ckpt {
-    border-color: var(--lavender);
-    background: var(--lavender-bg);
-    color: #6a4d8a;
+    border-color: var(--accent);
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+    box-shadow: inset 3px 0 0 var(--accent);
     cursor: default;
     font-weight: var(--weight-medium);
 }
@@ -3720,6 +4548,6 @@ button.result-card {
 .model-load-loading {
     text-align: center;
     padding: var(--space-4);
-    color: var(--text-muted);
+    color: var(--ink-2);
     font-size: var(--text-sm);
 }

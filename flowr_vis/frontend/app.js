@@ -1,5 +1,5 @@
 /* ==========================================================================
-   FLOWR Visualization – Application JavaScript
+   PRIISM Visualization – Application JavaScript
    ========================================================================== */
 
 const API_BASE = '';
@@ -9,52 +9,271 @@ async function authFetch(url, options = {}) {
     return fetch(url, options);
 }
 
-// ── Color constants matching CSS palette ──
-const COLORS = {
-    lavender: '#DFC6F6',
-    lavenderDark: '#9c8aac',
-    chartreuse: '#D5D653',
-    chartreuseDark: '#aaab42',
-    amber: '#785E01',
-    amberLight: '#ae9e66',
-    bgViewer: '#F7F3ED',
-    labelDefault: '#6f637b',
-    generated: '#9c8aac',
-    replaced: '#CE93D8',       // soft purple – atoms being REPLACED/regenerated
-    replacedGlow: 'rgba(206, 147, 216, 0.22)',
-    kept: '#9c8aac',           // lavender – atoms being KEPT/fixed
-    keptGlow: 'rgba(156, 138, 172, 0.18)',
-    hoverResidue: '#c8a2e8',   // medium lavender – residue hover highlight
-    // Legacy alias (fixedAtoms = atoms to replace, see naming note)
-    fixed: '#CE93D8',
-    fixedGlow: 'rgba(206, 147, 216, 0.22)',
-};
+/* ==========================================================================
+   PRIISM palette — the single source for every colour and font used from JS
+   --------------------------------------------------------------------------
+   The design system itself lives in style.css `:root`. Anything that has a
+   token there is READ FROM THE STYLESHEET at load time (`_cssVar`) instead of
+   being copied, so the CSS and the JS can never drift apart. style.css is
+   linked in <head> before this script, so the CSSOM is already populated when
+   this module body runs; the second argument to `_cssVar` is a fallback for a
+   missing or failed stylesheet only, never a second source of truth.
 
-const INTERACTION_COLORS = {
-    HBond: '#239fcd',
-    SaltBridge: '#e35959',
-};
+   Literals appear in exactly two places, each marked below:
+     1. the categorical chart ramp slots the design system has no token for,
+     2. pure black/white used as mixing endpoints by `_shade`.
 
-// ── Round / iteration color palette for multi-round generation ──
-// Each generation round gets a distinct color; cycles if >N rounds.
-const ROUND_COLORS = [
-    { fill: '#DFC6F6', line: '#9c8aac', fillAlpha: 'rgba(223,198,246,0.5)' },  // 0 lavender
-    { fill: '#D5D68C', line: '#aaab42', fillAlpha: 'rgba(213,214,140,0.5)' },  // 1 chartreuse
-    { fill: '#F2C78A', line: '#c9943c', fillAlpha: 'rgba(242,199,138,0.5)' },  // 2 amber/gold
-    { fill: '#8EC8E8', line: '#4a9bc7', fillAlpha: 'rgba(142,200,232,0.5)' },  // 3 sky blue
-    { fill: '#F5A3B5', line: '#c46b80', fillAlpha: 'rgba(245,163,181,0.5)' },  // 4 rose
-    { fill: '#A8E6CF', line: '#5bbf94', fillAlpha: 'rgba(168,230,207,0.5)' },  // 5 mint
-    { fill: '#D4B8E0', line: '#8a6b9e', fillAlpha: 'rgba(212,184,224,0.5)' },  // 6 orchid
-    { fill: '#FFD6A5', line: '#c9943c', fillAlpha: 'rgba(255,214,165,0.5)' },  // 7 peach
-];
+   Everything the 3D viewer draws used to be a third site — the atom markers
+   and the fragment-growing prior cloud were all hard-coded here. They are
+   now the tokens --selected-viewer, --kept-viewer, --prior-cloud and
+   --prior-center, so the viewer and the legends that describe it cannot
+   drift. 3Dmol wants colours as integers rather than CSS strings; that
+   conversion happens once in the VIEWER block below (`_hexToInt`), never at
+   a call site, so a token stays the only place a value is written.
+   ========================================================================== */
 
-function _roundColor(iteration) {
-    return ROUND_COLORS[iteration % ROUND_COLORS.length];
+function _cssVar(name, fallback) {
+    try {
+        const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return v || fallback;
+    } catch {
+        return fallback;   // no document (tests, SSR) — fall back to the literal
+    }
 }
 
 function _hexToRgb(hex) {
-    const h = hex.replace('#', '');
-    return [Number.parseInt(h.substring(0, 2), 16), Number.parseInt(h.substring(2, 4), 16), Number.parseInt(h.substring(4, 6), 16)];
+    const h = String(hex).trim().replace('#', '');
+    const full = h.length === 3 ? h[0] + h[0] + h[1] + h[1] + h[2] + h[2] : h;
+    return [
+        Number.parseInt(full.substring(0, 2), 16),
+        Number.parseInt(full.substring(2, 4), 16),
+        Number.parseInt(full.substring(4, 6), 16),
+    ];
+}
+
+/** `#RRGGBB` → the plain integer 3Dmol wants for a colour (0xRRGGBB). */
+function _hexToInt(hex) {
+    const [r, g, b] = _hexToRgb(hex);
+    return (r << 16) | (g << 8) | b;
+}
+
+function _rgba(hex, alpha) {
+    const [r, g, b] = _hexToRgb(hex);
+    return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** Mix `hex` toward black (t < 0) or white (t > 0) by |t|. Used only to derive
+ *  the darker outline of a token colour, so no new palette literal is needed. */
+function _shade(hex, t) {
+    const [r, g, b] = _hexToRgb(hex);
+    const end = t < 0 ? 0 : 255;          // literal mixing endpoints (3)
+    const k = Math.abs(t);
+    const mix = (c) => Math.round(c + (end - c) * k);
+    const hx = (c) => mix(c).toString(16).padStart(2, '0');
+    return `#${hx(r)}${hx(g)}${hx(b)}`;
+}
+
+// ── PRIISM tokens, read from style.css :root ──
+const PALETTE = {
+    ground: _cssVar('--ground', '#EEF1F4'),
+    surface: _cssVar('--surface', '#FFFFFF'),
+    ink: _cssVar('--ink', '#18212C'),
+    ink2: _cssVar('--ink-2', '#52606F'),
+    ink3: _cssVar('--ink-3', '#8592A1'),
+    line: _cssVar('--line', '#D5DBE3'),
+    accent: _cssVar('--accent', '#2F45D3'),
+    accentInk: _cssVar('--accent-ink', '#2335A8'),
+    accentTint: _cssVar('--accent-tint', '#E9ECFC'),
+    danger: _cssVar('--danger', '#C42B1C'),
+    dangerTint: _cssVar('--danger-tint', '#FBECEA'),
+    success: _cssVar('--success', '#1C6B5E'),
+    successTint: _cssVar('--success-tint', '#E6F0EE'),
+    warning: _cssVar('--warning', '#7E6117'),
+    warningTint: _cssVar('--warning-tint', '#F3EFE4'),
+    reference: _cssVar('--reference', '#7E6117'),
+    selected: _cssVar('--selected', '#7A3FA8'),
+    selectedTint: _cssVar('--selected-tint', '#F2EBF8'),
+    selectedViewer: _cssVar('--selected-viewer', '#9B4DD8'),
+    keptViewer: _cssVar('--kept-viewer', '#166E80'),
+    priorCloud: _cssVar('--prior-cloud', '#9FA041'),
+    priorCenter: _cssVar('--prior-center', '#545417'),
+    fontUi: _cssVar('--font-ui', "'Archivo', system-ui, sans-serif"),
+    fontData: _cssVar('--font-data', "'IBM Plex Mono', ui-monospace, monospace"),
+};
+
+/* ── Categorical chart ramp ──
+   PRIISM ships accent + danger plus the two derived semantics, which is not
+   enough for N series, so the ramp is built here.
+
+   Construction rule: EVEN slots are blue-tilted (cool), ODD slots are
+   yellow-tilted (warm), and lightness steps in pairs (dark, dark, light,
+   light, dark, dark, mid, mid). Protanopes and deuteranopes lose the red–green
+   axis but keep blue–yellow, so every adjacent pair — including the 7 → 0
+   wrap when rounds cycle — differs on the one axis they can still see, and
+   never on red-vs-green alone. Chroma is held low (and `line` sits at roughly
+   the lightness of --accent / --danger) so the set reads as instrument labels
+   rather than a default plotting palette.
+
+   Slots 0 and 4 ARE the system's own accent and success, read at runtime.
+   Slot 1 used to be --warning, which became a collision the moment --warning
+   and --reference were split: --reference IS drawn inside the plot area, as
+   the original-ligand line, marker and annotation, so a slot-1 series and the
+   original-ligand reference were rendering in the identical bronze. Slot 1 is
+   now its own sienna literal, 22.5 ΔE76 from --reference and 36.0 from
+   --danger (the other semantic drawn as chart data).
+
+   Slots 0 and 4 do NOT have that problem: --accent's only chart appearance is
+   the modebar active state, which is chrome outside the plotting surface, and
+   --success is only ever a DOM status dot. The rule to hold going forward: a
+   semantic token may be a ramp slot only while nothing draws it as data.
+
+   The rest are literals (1): the design system has no token for them.
+   --selected is deliberately NOT in the ramp: it is reserved for the
+   atom-selection highlight. */
+const CHART_SERIES = [
+    { line: PALETTE.accent, fill: '#8E9BE8' },   // 0 accent blue  cool  dark
+    { line: '#85441A', fill: '#C2A28C' },        // 1 sienna       warm  dark
+    { line: '#4F7FA8', fill: '#A8C0D6' },        // 2 steel blue   cool  light
+    { line: '#A2742A', fill: '#DFC79A' },        // 3 amber-tan    warm  light
+    { line: PALETTE.success, fill: '#86B5AC' },  // 4 slate-teal   cool  dark
+    { line: '#8B3A62', fill: '#C892AA' },        // 5 plum         warm  dark
+    { line: '#4A4A8C', fill: '#A3A3CE' },        // 6 indigo       cool  mid
+    { line: '#6E6B3C', fill: '#BCB98E' },        // 7 olive        warm  mid
+];
+
+/* ── Chart chrome and the two fixed reference series ──
+   The reference ligand is --danger and the original ligand is --reference:
+   the original-ligand sidebar card band is `border-left: 3px solid
+   var(--reference)` in style.css, so the chart series and the card stay the
+   same colour. --reference rather than --warning on both sides — the original
+   ligand is a baseline to compare against, not a problem state, and --warning
+   is reserved for warnings. The darker marker outlines are derived with
+   `_shade`, not hand-picked. */
+const CHART = {
+    font: PALETTE.fontUi,
+    fontData: PALETTE.fontData,
+    text: PALETTE.ink,
+    textMuted: PALETTE.ink2,
+    grid: PALETTE.line,
+    zeroline: PALETTE.ink3,
+    plotBg: PALETTE.surface,       // flat: PRIISM has no translucent panels
+    paperBg: 'transparent',
+    panelBg: PALETTE.surface,      // legend / annotation backgrounds
+    panelBorder: PALETTE.line,
+    reference: PALETTE.danger,
+    referenceEdge: _shade(PALETTE.danger, -0.35),
+    original: PALETTE.reference,
+    originalEdge: _shade(PALETTE.reference, -0.35),
+};
+
+/* Shared Plotly layout chrome. Spread FIRST into every layout literal, so the
+   per-chart keys below it still win. `colorway` matters even though the traces
+   set their own colours: without it anything Plotly colours implicitly (a box
+   inside a violin, an extra trace added later) silently reverts to Plotly's
+   default blue/orange/green set. */
+CHART.base = {
+    colorway: CHART_SERIES.map(s => s.line),
+    font: { family: CHART.font, size: 12, color: CHART.text },
+    plot_bgcolor: CHART.plotBg,
+    paper_bgcolor: CHART.paperBg,
+    modebar: { color: PALETTE.ink3, activecolor: PALETTE.accent, bgcolor: 'transparent' },
+    hoverlabel: {
+        font: { family: CHART.fontData, size: 12, color: CHART.text },
+        bgcolor: CHART.panelBg,
+        bordercolor: CHART.panelBorder,
+    },
+};
+
+/* ── 3D viewer ──
+   Inherited by the coming Mol* migration: change viewer colours here only.
+
+   Both atom markers are tokens (--selected-viewer, --kept-viewer) read from
+   style.css, because the sidebar legends have to name exactly what the viewer
+   draws. See the :root comment there for how each value was chosen; the short
+   version:
+
+   --selected-viewer (#9B4DD8) is not --selected (#7A3FA8). --selected is
+   tuned for 1px borders and text on --surface, where it needs to clear
+   4.5:1. In the viewer the same hue has two jobs working against it: the
+   marker is a translucent sphere pair (inner 0.30, outer wireframe 0.55), so
+   a dark value composites down to a near-neutral grey-lavender over the light
+   --ground and stops reading as a colour at all; and it has to stay separable
+   from Jmol CPK nitrogen (#3050F8), against which #7A3FA8 sits at ~1.17:1.
+   --selected-viewer is the same hue with chroma and lightness raised. DOM
+   chips and selection borders keep --selected, so the two still read as one
+   hue family.
+
+   --kept-viewer (#166E80) replaces an earlier --ink-2. The reasoning for grey
+   was that "kept" is the neutral default and colour should mark the user's
+   action — sound in the abstract, but in the inpainting modes kept and
+   replaced atoms are on screen together and --ink-2 sat too close to CPK
+   carbon grey #909090 to read as a marker at all. Legibility wins. The
+   replacement is still in the system's register (cool, low chroma, at the
+   same lightness and chroma as the derived semantics), just not neutral. */
+const VIEWER_SELECTED = PALETTE.selectedViewer;
+
+const VIEWER = {
+    background: PALETTE.ground,      // was a warm cream; now the page ground
+    selected: VIEWER_SELECTED,       // atoms the user picked / to be replaced
+    unselected: PALETTE.keptViewer,  // atoms kept fixed
+    label: PALETTE.ink,              // atom-index labels on the light ground
+    surface: PALETTE.line,           // protein VDW surface veil (lit, so one
+                                     // step off the ground is enough)
+    hover: VIEWER_SELECTED,          // residue-hover cartoon wash
+    interactionFallback: PALETTE.ink2,
+    // Fragment-growing prior cloud. 3Dmol takes integers, not CSS strings,
+    // so the tokens are converted here — once — rather than at the call
+    // sites in the prior-cloud section far below. See the :root comment in
+    // style.css for how the two values were chosen.
+    priorCloud: _hexToInt(PALETTE.priorCloud),
+    priorCenter: _hexToInt(PALETTE.priorCenter),
+};
+
+// Live viewer/DOM colour names used across the app. Thin view onto PALETTE —
+// do not add literals here.
+const COLORS = {
+    bgViewer: VIEWER.background,
+    labelDefault: VIEWER.label,
+    proteinSurface: VIEWER.surface,
+    replaced: VIEWER.selected,    // atoms being REPLACED / regenerated
+    kept: VIEWER.unselected,      // atoms being KEPT / fixed
+    hoverResidue: VIEWER.hover,
+    // Legacy alias (fixedAtoms = atoms to replace, see naming note)
+    fixed: VIEWER.selected,
+    // Legend swatches. These describe what the viewer draws, so they use the
+    // viewer tokens, not --selected: a dot that does not match the sphere it
+    // explains is worse than a dot that is a shade off the chips beside it.
+    // Both clear 3:1 on --surface as graphical objects (and --kept-viewer
+    // clears 4.5:1), so they stay legible at 10px.
+    replacedSwatch: PALETTE.selectedViewer,
+    keptSwatch: PALETTE.keptViewer,
+};
+
+// Protein–ligand interaction cylinders. Taken from the categorical ramp, not
+// from the semantic tokens: an H-bond is an observation, not a warning.
+const INTERACTION_COLORS = {
+    HBond: CHART_SERIES[0].line,      // accent blue
+    SaltBridge: CHART_SERIES[5].line, // plum — warm, so it separates from the
+                                      // H-bond blue for red-green dichromats
+};
+
+// Lasso overlay (2D canvas above the viewer). Precomputed because _drawLasso
+// runs on every mousemove frame and must not re-parse a colour.
+const LASSO = {
+    stroke: PALETTE.accent,
+    fill: _rgba(PALETTE.accent, 0.12),
+};
+
+// ── Round / iteration colours for multi-round generation ──
+// Each generation round gets a ramp slot; cycles if > N rounds.
+const ROUND_COLORS = CHART_SERIES.map(s => ({
+    fill: s.fill,
+    line: s.line,
+    fillAlpha: _rgba(s.fill, 0.45),
+}));
+
+function _roundColor(iteration) {
+    return ROUND_COLORS[iteration % ROUND_COLORS.length];
 }
 
 function _buildKdeColorscale(hexColor) {
@@ -480,6 +699,7 @@ function _resetAppState(opts = {}) {
     clearAutoHighlight();
     clearPriorCloud();
     closeMol2DOverlay();
+    resetViewerAnalysisViews();
     const hoverCard = document.getElementById('residue-hover-card');
     if (hoverCard) hoverCard.style.display = 'none';
     state.atomLabels.forEach(l => state.viewer.removeLabel(l));
@@ -649,7 +869,7 @@ function _resetAppState(opts = {}) {
     }
     // Hide Ligand button
     const hideLigBtn = document.getElementById('btn-hide-ligand');
-    if (hideLigBtn) { hideLigBtn.textContent = '\u25CB Hide Ligand'; hideLigBtn.classList.remove('active'); }
+    if (hideLigBtn) { hideLigBtn.textContent = 'Hide Ligand'; hideLigBtn.classList.remove('active'); }
     // Status badge & device badge
     setBadge('idle', 'Ready');
     _updateDeviceBadge('NO GPU', 'idle');
@@ -659,6 +879,15 @@ function _resetAppState(opts = {}) {
     _updateSidebarVisibility();
     // Unfreeze sidebar if it was frozen
     _freezeSidebar(false);
+    // Programmatic reset: go back to the setup pane, and refresh the action-bar
+    // summary explicitly (value writes above fire no input/change events).
+    setWorkbenchStage('setup');
+    _refreshRunSummary();
+}
+
+/** Re-derive the action-bar run summary (defined by the inline script in index.html). */
+function _refreshRunSummary() {
+    if (typeof window.updateRunSummary === 'function') window.updateRunSummary();
 }
 
 /**
@@ -743,7 +972,7 @@ async function checkBackend() {
         if (!resp.ok) throw new Error('Server error');
         const data = await resp.json();
         const dot = document.getElementById('backend-status');
-        dot.style.color = data.status === 'ok' ? COLORS.chartreuse : '#e05555';
+        dot.style.color = data.status === 'ok' ? PALETTE.success : PALETTE.danger;
         dot.title = `Server: ${data.status} | RDKit: ${data.rdkit}`;
         // Create the compute badge (starts idle — no GPU allocated yet)
         let deviceBadge = document.getElementById('device-badge');
@@ -759,7 +988,7 @@ async function checkBackend() {
     } catch (e) {
         clearTimeout(tid);
         console.debug('Status check failed:', e.message);
-        document.getElementById('backend-status').style.color = '#e05555';
+        document.getElementById('backend-status').style.color = PALETTE.danger;
     }
 }
 
@@ -840,7 +1069,7 @@ async function uploadProtein(input) { // NOSONAR
         state.genUsedOptimization = false;
         // Reset Hide Ligand button
         const hideLigBtn = document.getElementById('btn-hide-ligand');
-        if (hideLigBtn) { hideLigBtn.textContent = '\u25CB Hide Ligand'; hideLigBtn.classList.remove('active'); }
+        if (hideLigBtn) { hideLigBtn.textContent = 'Hide Ligand'; hideLigBtn.classList.remove('active'); }
         clearInteractions3D();
         clearAutoHighlight();
         clearPriorCloud();
@@ -2341,14 +2570,14 @@ function _drawLasso() {
     ctx.moveTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(159,138,172,0.12)';
+    ctx.fillStyle = LASSO.fill;
     ctx.fill();
 
     // Stroke
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
-    ctx.strokeStyle = '#9c8aac';
+    ctx.strokeStyle = LASSO.stroke;
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -2358,7 +2587,7 @@ function _drawLasso() {
     ctx.setLineDash([4, 4]);
     ctx.moveTo(last.x, last.y);
     ctx.lineTo(points[0].x, points[0].y);
-    ctx.strokeStyle = '#9c8aac';
+    ctx.strokeStyle = LASSO.stroke;
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.setLineDash([]);
@@ -2754,7 +2983,7 @@ function toggleSurface() {
         $3Dmol.setSyncSurface(true);
         state.viewer.addSurface(
             $3Dmol.SurfaceType.VDW,
-            { opacity: 0.65, color: COLORS.lavender },
+            { opacity: 0.65, color: COLORS.proteinSurface },
             { model: state.proteinModel }
         );
         state.viewer.render();
@@ -2989,6 +3218,10 @@ function _executeClearAll() { // NOSONAR
     // Close 2D structure overlay
     closeMol2DOverlay();
 
+    // Drop the analysis sub-tabs' plots — they describe ligands that no
+    // longer exist — and put the viewer pane back on the 3D complex.
+    resetViewerAnalysisViews();
+
     // Clear 3D interactions
     clearInteractions3D();
 
@@ -3023,6 +3256,9 @@ function _executeClearAll() { // NOSONAR
 
     // Sidebar is unlocked when back in reference view with no results
     _syncSidebarLock();
+
+    // Nothing left to show in Results: back to the setup pane.
+    setWorkbenchStage('setup');
 }
 
 /**
@@ -3135,6 +3371,8 @@ function _resetGenerationSettings() {
     _setSlider('batch-size', 'batch-size-val', '25');
     _setSlider('integration-steps', 'steps-val', '100');
     _setSlider('pocket-cutoff', 'cutoff-val', '6.0');
+    // Radios and sliders were set programmatically (no events): sync the summary.
+    _refreshRunSummary();
 }
 
 /**
@@ -3189,7 +3427,7 @@ function toggleRefLigandVisibility() {
         showInteractions3D('both');
     }
     if (btn) {
-        btn.textContent = state.refLigandVisible ? '\u25CB Hide Ligand' : '\u2299 Show Ligand';
+        btn.textContent = state.refLigandVisible ? 'Hide Ligand' : 'Show Ligand';
         btn.classList.toggle('active', !state.refLigandVisible);
     }
     state.viewer.render();
@@ -3244,7 +3482,7 @@ function _applyWorkflowMode(wf) {
     const overlayDesc = document.getElementById('viewer-overlay-desc');
     if (overlayTitle) overlayTitle.textContent = isLBDD ? 'Upload a Molecule' : 'Upload a Protein & Ligand';
     if (overlayDesc) overlayDesc.textContent = isLBDD
-        ? 'Upload an SDF/MOL file, enter a SMILES string, or generate from scratch using the left panel.'
+        ? 'Upload an SDF/MOL file, enter a SMILES string, or generate from scratch in the Set up run panel.'
         : 'Upload a protein structure (PDB/CIF) and optionally a ligand (SDF/MOL), or use pocket-only mode for de novo generation.';
 
     // Update ligand upload label
@@ -3303,6 +3541,11 @@ async function startGeneration() { // NOSONAR
 
     // Freeze sidebar inputs (only cancel button stays interactive)
     _freezeSidebar(true);
+
+    // Guards passed and the run has started: flip to the Results stage here
+    // (not in a click listener, which could not tell Generate from Cancel
+    // because this function has already relabelled the button by then).
+    if (typeof setWorkbenchStage === 'function') setWorkbenchStage('results');
 
     // Clear previous metrics/mol-detail on new generation
     const mp = document.getElementById('metrics-panel');
@@ -3451,7 +3694,7 @@ async function startGeneration() { // NOSONAR
         state.iterationIdx++;
         await renderResults(data);
 
-        const modeLabel = data.mode === 'flowr' ? 'FLOWR' : (data.mode || 'Mock');
+        const modeLabel = data.mode === 'flowr' ? 'PRIISM' : (data.mode || 'Mock');
         setBadge('success', `${data.n_generated} generated`);
         showToast(`Generated ${data.n_generated} ligands in ${data.elapsed_time}s (${modeLabel})`, 'success');
 
@@ -3593,6 +3836,12 @@ function _freezeSidebar(freeze) {
     } else {
         panel.classList.remove('sidebar-frozen');
     }
+    // #n-samples lives in the action bar, outside .panel, so the query above
+    // misses it. Lock it only for a live run (_generating is set before the
+    // freeze in startGeneration and cleared before _syncSidebarLock), so the
+    // post-generation soft lock still allows "Generate N more".
+    const ns = document.getElementById('n-samples');
+    if (ns) ns.disabled = freeze && !!state._generating;
 }
 
 /**
@@ -4027,6 +4276,9 @@ function showGeneratedLigand(idx) { // NOSONAR
 
     state.activeResultIdx = idx;
     state.activeView = 'gen';
+    // Selecting a ligand is a request to look at it: the 3D canvas and the 2D
+    // overlay are both hidden under an analysis tab, so return to the 3D view.
+    if (_activeViewerView !== '3d') setViewerView('3d');
 
     // Un-highlight reference card, highlight only the clicked generated card
     const refCard = document.getElementById('ref-ligand-card');
@@ -4352,6 +4604,8 @@ async function setOriginalAsReference() {
  */
 function showReferenceLigandView() {
     if (!state.ligandModel) return;
+    // Under an analysis tab the 3D canvas is hidden; selecting the reference means look at it.
+    if (_activeViewerView !== '3d') setViewerView('3d');
 
     state.activeView = 'ref';
 
@@ -4401,7 +4655,7 @@ function showReferenceLigandView() {
     // Update the eye-toggle button text
     const btn = document.getElementById('btn-hide-ligand');
     if (btn) {
-        btn.textContent = '\u25CB Hide Ligand';
+        btn.textContent = 'Hide Ligand';
         btn.classList.remove('active');
     }
 
@@ -4458,6 +4712,9 @@ function _updateOverlayModels() {
 async function setAsReference(idx) { // NOSONAR
     const result = state.generatedResults[idx];
     if (!result || !state.jobId) return;
+    // Selecting a ligand is a request to look at it: the 3D canvas and the 2D
+    // overlay are both hidden under an analysis tab, so return to the 3D view.
+    if (_activeViewerView !== '3d') setViewerView('3d');
 
     const sdf = result.sdf_no_hs || result.sdf;
     if (!sdf) {
@@ -5181,9 +5438,251 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
 }
 
 // =========================================================================
+// Two-stage workbench (set up run ↔ results)
+// =========================================================================
+
+/**
+ * Switch the right pane between its two states.
+ *
+ * The workbench is two panes, not three: the 3D viewer on the left and one
+ * right pane that holds either the run setup or the results. Only one state
+ * is in the DOM flow at a time (.hidden), and both states are the same width,
+ * so the viewer pane keeps identical geometry across the switch — the
+ * structure on screen must not jump when the user flips stage.
+ *
+ * @param {'setup'|'results'} stage
+ */
+function setWorkbenchStage(stage) {
+    const isResults = stage === 'results';
+    const setupPane = document.getElementById('setup-pane');
+    const resultsPane = document.getElementById('results-panel');
+    if (!setupPane || !resultsPane) return;
+
+    setupPane.classList.toggle('hidden', isResults);
+    resultsPane.classList.toggle('hidden', !isResults);
+
+    [['stage-tab-setup', !isResults], ['stage-tab-results', isResults]].forEach(([id, on]) => {
+        const tab = document.getElementById(id);
+        if (!tab) return;
+        tab.classList.toggle('on', on);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+
+    // The viewer box does not change size across the switch, but the two
+    // panes can differ in scrollbar presence; a resize() is cheap insurance.
+    if (state.viewer && typeof state.viewer.resize === 'function') {
+        try { state.viewer.resize(); } catch (e) { /* 3Dmol not ready yet */ }
+    }
+}
+
+// =========================================================================
+// Viewer sub-tabs (3D complex / chemical space / property space / affinity)
+// =========================================================================
+
+/**
+ * The viewer pane's four views. `pane` is the body shown for the view, `ctl`
+ * the toolbar group that becomes row 2 for it; '3d' has neither — its body is
+ * the live #viewer3d canvas and its row 2 is the plain .viewer-toolbar.
+ */
+const VIEWER_VIEWS = {
+    '3d': { tab: 'view-tab-3d', pane: null, ctl: null },
+    chemspace: {
+        tab: 'view-tab-chemspace', pane: 'chemspace-view', ctl: 'chemspace-controls',
+        target: 'chemspace-plot', loading: 'chemspace-loading', load: () => showChemicalSpace(),
+    },
+    propspace: {
+        tab: 'view-tab-propspace', pane: 'propspace-view', ctl: 'propspace-controls',
+        target: 'propspace-grid', loading: 'propspace-loading', load: () => showPropertySpace(),
+    },
+    affinity: {
+        tab: 'view-tab-affinity', pane: 'affinity-view', ctl: 'affinity-controls',
+        target: 'affinity-plot-container', loading: 'affinity-loading', load: () => showAffinityDistribution(),
+    },
+};
+
+let _activeViewerView = '3d';
+
+/**
+ * Identity of the result set an analysis plot was drawn from. A parked plot
+ * whose stamp no longer matches is describing ligands that have since been
+ * regenerated, re-ranked or cleared, so it must not simply be re-shown.
+ *
+ * @returns {string}
+ */
+function _analysisStamp() {
+    // The plots are also filtered by the ligand checkboxes and (affinity) drawn
+    // for one affinity type, so both belong to the identity of what was drawn.
+    let sel = '';
+    try { sel = _getSelectedOriginalIndices().join(','); } catch (e) { /* no results yet */ }
+    const affType = document.getElementById('rank-affinity-type')?.value || '';
+    return [state.jobId || '', state.iterationIdx, (state.generatedResults || []).length, sel, affType].join(':');
+}
+
+/** Record that `view`'s pane holds a successfully drawn plot for `stamp`. */
+function _markAnalysisFresh(view, stamp) {
+    const spec = VIEWER_VIEWS[view];
+    const pane = spec && document.getElementById(spec.pane);
+    const target = spec && document.getElementById(spec.target);
+    if (!pane || !target) return;
+    // An error / "nothing selected" message is not a plot: leave it unstamped
+    // so the next tab press retries.
+    const kids = target.children;
+    if (kids.length === 0 || (kids.length === 1 && kids[0].classList.contains('modal-error'))) return;
+    pane.dataset.stamp = stamp;
+}
+
+/**
+ * What a view tab does when pressed.
+ *
+ * An analysis view that holds nothing yet — or holds a plot of a stale result
+ * set — goes through its own loader (showChemicalSpace etc.), which checks
+ * that there is a job to analyse, says so if there is not, and only then
+ * switches the pane; so a tab press can never land the user on a blank body
+ * or on last round's numbers. Otherwise the tab just switches, keeping the
+ * plot and skipping the refetch.
+ *
+ * @param {'3d'|'chemspace'|'propspace'|'affinity'} view
+ */
+function selectViewerView(view) {
+    const spec = VIEWER_VIEWS[view];
+    if (!spec) return;
+    if (view !== _activeViewerView && spec.load) {
+        const loading = document.getElementById(spec.loading);
+        const target = document.getElementById(spec.target);
+        const pane = document.getElementById(spec.pane);
+        const busy = loading && !loading.classList.contains('hidden');
+        const onlyError = !!target && target.childElementCount === 1
+            && target.firstElementChild.classList.contains('modal-error');
+        const stale = !target || target.childElementCount === 0 || onlyError
+            || !pane || pane.dataset.stamp !== _analysisStamp();
+        if (!busy && stale) {
+            spec.load();
+            return;
+        }
+    }
+    setViewerView(view);
+}
+
+/**
+ * Switch the viewer pane's body between the 3D complex and the analysis views.
+ *
+ * Nothing is destroyed on the way out. #viewer3d keeps its 3Dmol (and Mol*)
+ * context — it is only taken out of flow by .analysis-active — and the Plotly
+ * plots are likewise left mounted: every trace these views draw is SVG
+ * (scatter, violin, histogram, histogram2dcontour), so a parked plot holds no
+ * WebGL context and purging would only buy back DOM at the cost of a refetch
+ * on every tab press.
+ *
+ * @param {'3d'|'chemspace'|'propspace'|'affinity'} view
+ */
+function setViewerView(view) {
+    const spec = VIEWER_VIEWS[view];
+    if (!spec) return;
+    const container = document.querySelector('.viewer-container');
+    if (!container) return;
+
+    _activeViewerView = view;
+    container.classList.toggle('analysis-active', view !== '3d');
+
+    Object.entries(VIEWER_VIEWS).forEach(([key, s]) => {
+        const on = key === view;
+        const tab = document.getElementById(s.tab);
+        if (tab) {
+            tab.classList.toggle('on', on);
+            tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        }
+        if (s.pane) document.getElementById(s.pane)?.classList.toggle('hidden', !on);
+        if (s.ctl) document.getElementById(s.ctl)?.classList.toggle('hidden', !on);
+    });
+
+    if (view === '3d') {
+        // Back from a hidden state the canvas has stale dimensions — same
+        // mechanism the stage switch uses.
+        if (state.viewer && typeof state.viewer.resize === 'function') {
+            try { state.viewer.resize(); state.viewer.render(); } catch (e) { /* not ready yet */ }
+        }
+    } else {
+        // The stamp is NOT written here: it is written by each loader only
+        // after its plot rendered successfully (_markAnalysisFresh).
+        // A plot drawn while its pane was hidden measured 0×0; it is visible
+        // now, so hand it the real box.
+        resizeViewerPlots(view);
+    }
+}
+
+/**
+ * Re-measure the Plotly plots inside one viewer view (default: the active
+ * one). Plotly does not reflow when its container changes size on its own.
+ *
+ * @param {string} [view]
+ */
+function resizeViewerPlots(view) {
+    const spec = VIEWER_VIEWS[view || _activeViewerView];
+    if (!spec || !spec.pane || typeof Plotly === 'undefined') return;
+    const pane = document.getElementById(spec.pane);
+    if (!pane || pane.classList.contains('hidden')) return;
+    pane.querySelectorAll('.js-plotly-plot').forEach(el => {
+        try { Plotly.Plots.resize(el); } catch (e) { console.debug('Plot resize skipped:', e.message); }
+    });
+}
+
+/**
+ * Empty the analysis sub-tabs and go back to the 3D complex.
+ *
+ * The plots are kept across tab switches, so whatever clears the generated
+ * ligands has to clear them too — otherwise the next press of a view tab
+ * shows a plot of results that no longer exist, and the "is this pane empty?"
+ * test in selectViewerView() would skip the refetch.
+ */
+function resetViewerAnalysisViews() {
+    Object.values(VIEWER_VIEWS).forEach(spec => {
+        if (!spec.pane) return;
+        const pane = document.getElementById(spec.pane);
+        if (pane) {
+            pane.querySelectorAll('.js-plotly-plot').forEach(el => {
+                if (typeof Plotly !== 'undefined') {
+                    try { Plotly.purge(el); } catch (e) { console.debug('Plot already purged:', e.message); }
+                }
+                // purge() leaves the marker class behind, and resizeViewerPlots
+                // selects on it — strip it so a dead div is never re-measured.
+                el.classList.remove('js-plotly-plot');
+            });
+        }
+        const target = document.getElementById(spec.target);
+        if (target) target.innerHTML = '';
+        const loading = document.getElementById(spec.loading);
+        if (loading) loading.classList.add('hidden');
+        if (pane) delete pane.dataset.stamp;
+    });
+    const refInfo = document.getElementById('affinity-ref-info');
+    if (refInfo) {
+        refInfo.innerHTML = '';
+        refInfo.classList.add('hidden');
+    }
+    setViewerView('3d');
+}
+
+// The viewer pane is flex:1, so every window resize changes its width.
+(function () {
+    let t = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(t);
+        t = setTimeout(() => resizeViewerPlots(), 120);
+    });
+})();
+
+// =========================================================================
 // Resizable right sidebar
 // =========================================================================
 
+/**
+ * NOTE: the two-pane workbench has no drag handles — #panel-resize-handle and
+ * #panel-resize-handle-left were removed with the three-column layout, so the
+ * two blocks below bind nothing and this function is a no-op. It is kept (and
+ * still called) rather than deleted so the side-pane widths stay a pure CSS
+ * concern; if drag-resizing is ever wanted back, the handles are all that is
+ * missing.
+ */
 function initResizeHandle() {
     const handle = document.getElementById('panel-resize-handle');
     const panel = document.getElementById('results-panel');
@@ -5326,6 +5825,9 @@ function showMol2D(smiles, name, properties) { // NOSONAR
         return;
     }
 
+    // The overlay is display:none under .analysis-active; opening it means the
+    // user wants to see it.
+    if (_activeViewerView !== '3d') setViewerView('3d');
     overlay.classList.remove('hidden');
     if (nameEl) nameEl.textContent = name ?? '2D Structure';
 
@@ -5570,7 +6072,7 @@ function saveSession() {
 
     const json = JSON.stringify(session);
     const ts = new Date().toISOString().replaceAll(/[:.]/g, '-').slice(0, 19);
-    _downloadTextFile(json, `flowr-session-${ts}.json`, 'application/json');
+    _downloadTextFile(json, `priism-session-${ts}.json`, 'application/json');
     showToast('Session saved', 'success');
 }
 
@@ -5846,6 +6348,11 @@ async function restoreSession(session, fromLanding) {
     state.viewer.zoomTo();
     state.viewer.render();
 
+    // Programmatic restores (seed, non-bubbling events, radios) bypass the
+    // summary's listeners; refresh it and land on the stage that has content.
+    _refreshRunSummary();
+    setWorkbenchStage(state.generatedResults.length > 0 ? 'results' : 'setup');
+
     showToast('Session restored', 'success');
 }
 
@@ -6062,7 +6569,7 @@ async function saveSelectedLigands() {
         : 1;
     const sdf = _buildCombinedSdf(state.generatedResults, indices);
     if (sdf) {
-        const filename = `flowr_round${currentRound}_selected${jobTag}_${indices.length}ligands.sdf`;
+        const filename = `priism_round${currentRound}_selected${jobTag}_${indices.length}ligands.sdf`;
         _downloadTextFile(sdf, filename);
     }
 
@@ -6072,7 +6579,7 @@ async function saveSelectedLigands() {
             const round = state.allGeneratedResults[ri];
             const roundSdf = _buildCombinedSdf(round.results);
             if (roundSdf) {
-                const fn = `flowr_round${round.iteration + 1}${jobTag}_${round.results.length}ligands.sdf`;
+                const fn = `priism_round${round.iteration + 1}${jobTag}_${round.results.length}ligands.sdf`;
                 _downloadTextFile(roundSdf, fn);
             }
         }
@@ -6105,7 +6612,7 @@ async function saveAllLigands() {
         const sdf = _buildCombinedSdf(round.results);
         if (!sdf) continue;
         const nLigs = round.results.length;
-        const filename = `flowr_round${round.iteration + 1}${jobTag}_${nLigs}ligands.sdf`;
+        const filename = `priism_round${round.iteration + 1}${jobTag}_${nLigs}ligands.sdf`;
         _downloadTextFile(sdf, filename);
         totalDownloaded += nLigs;
     }
@@ -6681,7 +7188,7 @@ function renderInteractions3D(interactions, source, dimmed) {
     const cylRadius = dimmed ? 0.04 : 0.06;
 
     interactions.forEach(inter => {
-        const color = INTERACTION_COLORS[inter.type] || '#808080';
+        const color = INTERACTION_COLORS[inter.type] || VIEWER.interactionFallback;
         const p = inter.protein;
         const l = inter.ligand;
 
@@ -6741,8 +7248,12 @@ function clearInteractions3D() {
 // Prior Cloud Visualisation (Fragment Growing)
 // =========================================================================
 
-const PRIOR_CLOUD_COLOR = 0xce93d8;  // soft lavender
-const PRIOR_CENTER_COLOR = 0xb388ff;  // brighter purple for the centre marker
+// Dark olive pair from --prior-cloud / --prior-center, already converted to
+// 3Dmol integers in VIEWER. These were a lavender/purple literal pair, which
+// put the cloud, the selection marker and Mn in the same violet family on
+// screen in exactly the mode where all three can be visible at once.
+const PRIOR_CLOUD_COLOR = VIEWER.priorCloud;
+const PRIOR_CENTER_COLOR = VIEWER.priorCenter;  // darker: it is the draggable point
 const PRIOR_CLOUD_OPACITY = 0.35;
 const PRIOR_CLOUD_RADIUS = 0.35;
 const PRIOR_CENTER_RADIUS = 0.55;
@@ -7483,11 +7994,11 @@ function _showInpaintingLegend(mode, nFixed, nReplaced, isFixedMode) {
         const nKept = nFixed;
         legend.innerHTML = `
             <div class="legend-row">
-                <span class="legend-dot" style="background:${COLORS.kept}"></span>
+                <span class="legend-dot" style="background:${COLORS.keptSwatch}"></span>
                 <span>Fixed (${nKept} atoms)</span>
             </div>
             <div class="legend-row">
-                <span class="legend-dot" style="background:${COLORS.replaced}"></span>
+                <span class="legend-dot" style="background:${COLORS.replacedSwatch}"></span>
                 <span>To-be-generated (${nSelected} atoms)</span>
             </div>
         `;
@@ -7503,18 +8014,18 @@ function _showInpaintingLegend(mode, nFixed, nReplaced, isFixedMode) {
 
         legend.innerHTML = `
             <div class="legend-row">
-                <span class="legend-dot" style="background:${COLORS.kept}"></span>
+                <span class="legend-dot" style="background:${COLORS.keptSwatch}"></span>
                 <span>To-be-fixed (${nFixed} atoms)</span>
             </div>
             <div class="legend-row">
-                <span class="legend-dot" style="background:${COLORS.replaced}"></span>
+                <span class="legend-dot" style="background:${COLORS.replacedSwatch}"></span>
                 <span>${replacedLabel}</span>
             </div>
         `;
     } else {
         legend.innerHTML = `
             <div class="legend-row">
-                <span class="legend-dot" style="background:${COLORS.replaced}"></span>
+                <span class="legend-dot" style="background:${COLORS.replacedSwatch}"></span>
                 <span>To-be-replaced (${nReplaced} atoms)</span>
             </div>
         `;
@@ -7539,7 +8050,10 @@ function openModal(id) {
 function closeModal(id) {
     const modal = document.getElementById(id);
     if (modal) {
-        // Purge any Plotly plots to free WebGL/canvas resources
+        // Purge any Plotly plots to free WebGL/canvas resources. The three
+        // analysis views have moved into the viewer pane as sub-tabs, so no
+        // dialog currently holds a plot; the sweep stays as a guard for any
+        // that lands in one later.
         modal.querySelectorAll('[id^="propspace-plot-"], #chemspace-plot, [id^="affinity-plot-"]').forEach(el => {
             try { Plotly.purge(el); } catch (e) { console.debug('Plot already purged:', e.message); }
         });
@@ -7573,7 +8087,11 @@ async function showChemicalSpace() {
         showToast('Generate ligands first', 'error');
         return;
     }
-    openModal('chemspace-modal');
+    setViewerView('chemspace');
+    // This loader always draws PCA; make the method toggle say so.
+    document.querySelectorAll('#chemspace-method-toggle .method-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.method === 'pca');
+    });
     await _fetchAndRenderChemSpace('pca');
 }
 
@@ -7587,6 +8105,8 @@ function switchChemSpaceMethod(method) {
 
 async function _fetchAndRenderChemSpace(method) {
     _chemSpaceCurrentMethod = method;
+    const stamp = _analysisStamp();
+    document.getElementById('chemspace-view')?.removeAttribute('data-stamp');
     const loading = document.getElementById('chemspace-loading');
     const plotDiv = document.getElementById('chemspace-plot');
     loading.classList.remove('hidden');
@@ -7606,6 +8126,7 @@ async function _fetchAndRenderChemSpace(method) {
             return;
         }
         _renderChemSpacePlot(data);
+        _markAnalysisFresh('chemspace', stamp);
     } catch (e) {
         loading.classList.add('hidden');
         plotDiv.innerHTML = `<div class="modal-error">Failed to compute chemical space: ${escapeHtml(e.message)}</div>`;
@@ -7717,9 +8238,9 @@ function _renderChemSpacePlot(data) {
         hovertemplate: '%{text}<extra></extra>',
         marker: {
             size: 16,
-            color: '#cc3333',
+            color: CHART.reference,
             symbol: 'x',
-            line: { width: 2.5, color: '#8b0000' },
+            line: { width: 2.5, color: CHART.referenceEdge },
             opacity: 1,
         },
     });
@@ -7745,33 +8266,34 @@ function _renderChemSpacePlot(data) {
             hovertemplate: '%{text}<extra></extra>',
             marker: {
                 size: 14,
-                color: '#c9943c',
+                color: CHART.original,
                 symbol: 'diamond',
-                line: { width: 2, color: '#8b6914' },
+                line: { width: 2, color: CHART.originalEdge },
                 opacity: 1,
             },
         });
     }
 
     const layout = {
+        ...CHART.base,
         xaxis: {
             title: xLabel,
-            gridcolor: 'rgba(120,94,1,0.1)',
-            zerolinecolor: 'rgba(120,94,1,0.15)',
+            gridcolor: CHART.grid,
+            zerolinecolor: CHART.zeroline,
         },
         yaxis: {
             title: yLabel,
-            gridcolor: 'rgba(120,94,1,0.1)',
-            zerolinecolor: 'rgba(120,94,1,0.15)',
+            gridcolor: CHART.grid,
+            zerolinecolor: CHART.zeroline,
         },
-        plot_bgcolor: 'rgba(255,255,255,0.4)',
+        plot_bgcolor: CHART.plotBg,
         paper_bgcolor: 'transparent',
         margin: { l: 60, r: 30, t: 30, b: 60 },
-        font: { family: 'Inter, sans-serif', size: 13, color: '#3a3238' },
+        font: { family: CHART.font, size: 13, color: CHART.text },
         legend: {
             x: 1, y: 1, xanchor: 'right',
-            bgcolor: 'rgba(255,255,255,0.7)',
-            bordercolor: 'rgba(120,94,1,0.2)',
+            bgcolor: CHART.panelBg,
+            bordercolor: CHART.panelBorder,
             borderwidth: 1,
         },
         hovermode: 'closest',
@@ -7811,7 +8333,9 @@ async function showPropertySpace() {
         showToast('Generate ligands first', 'error');
         return;
     }
-    openModal('propspace-modal');
+    setViewerView('propspace');
+    const stamp = _analysisStamp();
+    document.getElementById('propspace-view')?.removeAttribute('data-stamp');
 
     const loading = document.getElementById('propspace-loading');
     const grid = document.getElementById('propspace-grid');
@@ -7829,6 +8353,7 @@ async function showPropertySpace() {
             return;
         }
         _renderPropertySpacePlots(data);
+        _markAnalysisFresh('propspace', stamp);
     } catch (e) {
         loading.classList.add('hidden');
         grid.innerHTML = `<div class="modal-error">Failed to compute properties: ${escapeHtml(e.message)}</div>`;
@@ -7911,20 +8436,20 @@ function _renderPropertySpacePlots(data) {
                 annotations.push({
                     y: refVal, x: 0, xref: 'x', yref: 'y',
                     text: `Ref: ${typeof refVal === 'number' ? refVal.toFixed(2) : refVal}`,
-                    showarrow: true, arrowhead: 0, arrowwidth: 1.5, arrowcolor: '#cc3333',
+                    showarrow: true, arrowhead: 0, arrowwidth: 1.5, arrowcolor: CHART.reference,
                     ax: 65, ay: 0,
-                    font: { color: '#cc3333', size: 11, family: 'JetBrains Mono, monospace' },
-                    bgcolor: 'rgba(255,255,255,0.85)', bordercolor: '#cc3333', borderwidth: 1, borderpad: 3,
+                    font: { color: CHART.reference, size: 11, family: CHART.fontData },
+                    bgcolor: CHART.panelBg, bordercolor: CHART.reference, borderwidth: 1, borderpad: 3,
                 });
             }
             if (hasOrig) {
                 annotations.push({
                     y: origVal, x: 0, xref: 'x', yref: 'y',
                     text: `Orig: ${typeof origVal === 'number' ? origVal.toFixed(2) : origVal}`,
-                    showarrow: true, arrowhead: 0, arrowwidth: 1.5, arrowcolor: '#c9943c',
+                    showarrow: true, arrowhead: 0, arrowwidth: 1.5, arrowcolor: CHART.original,
                     ax: -65, ay: 0,
-                    font: { color: '#c9943c', size: 11, family: 'JetBrains Mono, monospace' },
-                    bgcolor: 'rgba(255,255,255,0.85)', bordercolor: '#c9943c', borderwidth: 1, borderpad: 3,
+                    font: { color: CHART.original, size: 11, family: CHART.fontData },
+                    bgcolor: CHART.panelBg, bordercolor: CHART.original, borderwidth: 1, borderpad: 3,
                 });
             }
 
@@ -7933,26 +8458,27 @@ function _renderPropertySpacePlots(data) {
                 shapes.push({
                     type: 'line', xref: 'paper', x0: 0.05, x1: 0.95,
                     y0: refVal, y1: refVal, yref: 'y',
-                    line: { color: '#cc3333', width: 2, dash: 'dash' },
+                    line: { color: CHART.reference, width: 2, dash: 'dash' },
                 });
             }
             if (hasOrig) {
                 shapes.push({
                     type: 'line', xref: 'paper', x0: 0.05, x1: 0.95,
                     y0: origVal, y1: origVal, yref: 'y',
-                    line: { color: '#c9943c', width: 2, dash: 'dot' },
+                    line: { color: CHART.original, width: 2, dash: 'dot' },
                 });
             }
 
             Plotly.newPlot(plotId, traces, {
-                yaxis: { gridcolor: 'rgba(120,94,1,0.1)', zeroline: false },
+                ...CHART.base,
+                yaxis: { gridcolor: CHART.grid, zeroline: false },
                 xaxis: { title: { text: displayName, font: { size: 12 } }, showticklabels: multiRound, zeroline: false },
-                plot_bgcolor: 'rgba(255,255,255,0.3)',
+                plot_bgcolor: CHART.plotBg,
                 paper_bgcolor: 'transparent',
                 margin: { l: 55, r: 20, t: 20, b: 45 },
-                font: { family: 'Inter, sans-serif', size: 11 },
+                font: { family: CHART.font, size: 11, color: CHART.text },
                 showlegend: multiRound,
-                legend: multiRound ? { x: 1, y: 1, xanchor: 'right', bgcolor: 'rgba(255,255,255,0.7)' } : undefined,
+                legend: multiRound ? { x: 1, y: 1, xanchor: 'right', bgcolor: CHART.panelBg } : undefined,
                 annotations: annotations,
                 shapes: shapes,
             }, { responsive: true, displayModeBar: false });
@@ -7983,38 +8509,39 @@ function _renderPropertySpacePlots(data) {
                 shapes.push({
                     type: 'line', yref: 'paper', y0: 0, y1: 1,
                     x0: refVal, x1: refVal, xref: 'x',
-                    line: { color: '#cc3333', width: 2.5, dash: 'dash' },
+                    line: { color: CHART.reference, width: 2.5, dash: 'dash' },
                 });
                 annotations.push({
                     x: refVal, y: 1, xref: 'x', yref: 'paper',
                     text: `Ref: ${refVal}`, showarrow: false,
-                    font: { color: '#cc3333', size: 11, family: 'JetBrains Mono, monospace' },
-                    bgcolor: 'rgba(255,255,255,0.85)', bordercolor: '#cc3333', borderwidth: 1, borderpad: 3, yanchor: 'bottom',
+                    font: { color: CHART.reference, size: 11, family: CHART.fontData },
+                    bgcolor: CHART.panelBg, bordercolor: CHART.reference, borderwidth: 1, borderpad: 3, yanchor: 'bottom',
                 });
             }
             if (hasOrig) {
                 shapes.push({
                     type: 'line', yref: 'paper', y0: 0, y1: 1,
                     x0: origVal, x1: origVal, xref: 'x',
-                    line: { color: '#c9943c', width: 2, dash: 'dot' },
+                    line: { color: CHART.original, width: 2, dash: 'dot' },
                 });
                 annotations.push({
                     x: origVal, y: 0.9, xref: 'x', yref: 'paper',
                     text: `Orig: ${origVal}`, showarrow: false,
-                    font: { color: '#c9943c', size: 11, family: 'JetBrains Mono, monospace' },
-                    bgcolor: 'rgba(255,255,255,0.85)', bordercolor: '#c9943c', borderwidth: 1, borderpad: 3, yanchor: 'bottom',
+                    font: { color: CHART.original, size: 11, family: CHART.fontData },
+                    bgcolor: CHART.panelBg, bordercolor: CHART.original, borderwidth: 1, borderpad: 3, yanchor: 'bottom',
                 });
             }
 
             Plotly.newPlot(plotId, traces, {
-                xaxis: { title: displayName, dtick: 1, gridcolor: 'rgba(120,94,1,0.1)' },
-                yaxis: { title: 'Count', gridcolor: 'rgba(120,94,1,0.1)' },
-                plot_bgcolor: 'rgba(255,255,255,0.3)',
+                ...CHART.base,
+                xaxis: { title: displayName, dtick: 1, gridcolor: CHART.grid },
+                yaxis: { title: 'Count', gridcolor: CHART.grid },
+                plot_bgcolor: CHART.plotBg,
                 paper_bgcolor: 'transparent',
                 margin: { l: 50, r: 20, t: 20, b: 45 },
-                font: { family: 'Inter, sans-serif', size: 11 },
+                font: { family: CHART.font, size: 11, color: CHART.text },
                 showlegend: multiRound,
-                legend: multiRound ? { x: 1, y: 1, xanchor: 'right', bgcolor: 'rgba(255,255,255,0.7)' } : undefined,
+                legend: multiRound ? { x: 1, y: 1, xanchor: 'right', bgcolor: CHART.panelBg } : undefined,
                 barmode: multiRound ? 'overlay' : undefined,
                 bargap: 0.08,
                 annotations: annotations,
@@ -8035,19 +8562,24 @@ const _AFFINITY_LABELS = {
     pec50: 'pEC50',
 };
 
-const _AFFINITY_COLORS = {
-    pic50: { fill: 'rgba(223,198,246,0.45)', line: '#9c8aac', marker: '#7b6b8a' },
-    pki: { fill: 'rgba(213,214,83,0.40)', line: '#aaab42', marker: '#8a8b32' },
-    pkd: { fill: 'rgba(120,94,1,0.25)', line: '#ae9e66', marker: '#785E01' },
-    pec50: { fill: 'rgba(156,138,172,0.40)', line: '#6f637b', marker: '#594f62' },
-};
+// One fixed series per affinity type, taken from the categorical ramp so the
+// cool/warm alternation (and therefore the dichromat separation) is preserved.
+const _AFFINITY_COLORS = Object.fromEntries(
+    ['pic50', 'pki', 'pkd', 'pec50'].map((key, i) => [key, {
+        fill: _rgba(CHART_SERIES[i].fill, 0.45),
+        line: CHART_SERIES[i].line,
+        marker: _shade(CHART_SERIES[i].line, -0.15),
+    }])
+);
 
 async function showAffinityDistribution() {
     if (!state.jobId || state.generatedResults.length === 0) {
         showToast('Generate ligands first', 'error');
         return;
     }
-    openModal('affinity-modal');
+    setViewerView('affinity');
+    const stamp = _analysisStamp();
+    document.getElementById('affinity-view')?.removeAttribute('data-stamp');
 
     const loading = document.getElementById('affinity-loading');
     const container = document.getElementById('affinity-plot-container');
@@ -8076,6 +8608,7 @@ async function showAffinityDistribution() {
             data.affinity_types = [selectedType];
         }
         _renderAffinityPlots(data);
+        _markAnalysisFresh('affinity', stamp);
     } catch (e) {
         loading.classList.add('hidden');
         container.innerHTML = `<div class="modal-error">Failed to load affinity data: ${escapeHtml(e.message)}</div>`;
@@ -8146,7 +8679,7 @@ function _renderAffinityPlots(data) {
                 x: values.map(() => `Round ${iter + 1}`),
                 name: `Round ${iter + 1}`,
                 legendgroup: `round${iter}`,
-                box: { visible: true, fillcolor: 'rgba(255,255,255,0.5)', width: 0.12 },
+                box: { visible: true, fillcolor: CHART.panelBg, width: 0.12 },
                 meanline: { visible: true, color: rc.line, width: 2 },
                 fillcolor: rc.fillAlpha,
                 line: { color: rc.line, width: 1.5 },
@@ -8179,7 +8712,7 @@ function _renderAffinityPlots(data) {
                     y0: refVal,
                     y1: refVal,
                     yref: 'y',
-                    line: { color: '#cc3333', width: 2, dash: 'dash' },
+                    line: { color: CHART.reference, width: 2, dash: 'dash' },
                 });
                 annotations.push({
                     y: refVal,
@@ -8188,9 +8721,9 @@ function _renderAffinityPlots(data) {
                     yref: 'y',
                     text: `Ref: ${refVal.toFixed(2)}`,
                     showarrow: false,
-                    font: { color: '#cc3333', size: 12, family: 'JetBrains Mono, monospace' },
-                    bgcolor: 'rgba(255,255,255,0.9)',
-                    bordercolor: '#cc3333',
+                    font: { color: CHART.reference, size: 12, family: CHART.fontData },
+                    bgcolor: CHART.panelBg,
+                    bordercolor: CHART.reference,
                     borderwidth: 1,
                     borderpad: 4,
                     xanchor: 'right',
@@ -8219,9 +8752,9 @@ function _renderAffinityPlots(data) {
                 `std = ${std.toFixed(2)}`,
             ].join('<br>'),
             showarrow: false,
-            font: { size: 11, family: 'JetBrains Mono, monospace', color: '#594f62' },
-            bgcolor: 'rgba(255,255,255,0.85)',
-            bordercolor: 'rgba(120,94,1,0.2)',
+            font: { size: 11, family: CHART.fontData, color: CHART.textMuted },
+            bgcolor: CHART.panelBg,
+            bordercolor: CHART.panelBorder,
             borderwidth: 1,
             borderpad: 6,
             xanchor: 'right',
@@ -8230,18 +8763,19 @@ function _renderAffinityPlots(data) {
         });
 
         const layout = {
+            ...CHART.base,
             yaxis: {
                 title: { text: label, font: { size: 14 } },
-                gridcolor: 'rgba(120,94,1,0.1)',
+                gridcolor: CHART.grid,
                 zeroline: false,
             },
             xaxis: {
                 zeroline: false,
             },
-            plot_bgcolor: 'rgba(255,255,255,0.3)',
+            plot_bgcolor: CHART.plotBg,
             paper_bgcolor: 'transparent',
             margin: { l: 65, r: 85, t: 15, b: 40 },
-            font: { family: 'Inter, sans-serif', size: 12 },
+            font: { family: CHART.font, size: 12, color: CHART.text },
             showlegend: rounds.length > 1,
             legend: { orientation: 'h', y: -0.15, x: 0.5, xanchor: 'center' },
             annotations: annotations,
