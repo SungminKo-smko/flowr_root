@@ -27,7 +27,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261203-priism4">
+    <link rel="stylesheet" href="/static/style.css?v=20261203-priism5">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -1112,47 +1112,7 @@
             <!-- ===== RIGHT PANE — STATE 2: RESULTS ===== -->
             <aside class="panel panel-right hidden" id="results-panel" aria-label="Results">
 
-                <!-- Section 0a: Original Ligand (shown after reference swap) -->
-                <div id="original-ligand-card-section" class="panel-section hidden">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Original Ligand
-                    </h3>
-                    <div id="original-ligand-card" class="result-card original-ligand-card" role="button" tabindex="0"
-                        onclick="showOriginalLigand2D()">
-                        <div class="result-card-content">
-                            <div class="result-header">
-                                <span class="result-title" id="orig-card-title">Original</span>
-                                <span class="result-badge badge badge-idle" id="orig-card-badge"></span>
-                            </div>
-                            <div id="orig-card-2d" class="ref-card-2d"></div>
-                            <div class="result-smiles" id="orig-card-smiles"></div>
-                            <div class="result-props" id="orig-card-props"></div>
-                            <button class="set-ref-btn" onclick="event.stopPropagation(); setOriginalAsReference()"
-                                title="Restore this ligand as the reference">Set as Reference</button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Section 0b: Reference Ligand (shown once ligand loaded) -->
-                <div id="ref-ligand-card-section" class="panel-section hidden">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Reference Ligand
-                    </h3>
-                    <div id="ref-ligand-card" class="result-card ref-ligand-card" role="button" tabindex="0"
-                        onclick="showReferenceLigandView()">
-                        <div class="result-card-content">
-                            <div class="result-header">
-                                <span class="result-title" id="ref-card-title">Reference</span>
-                                <span class="result-badge badge badge-idle" id="ref-card-badge"></span>
-                            </div>
-                            <div id="ref-card-2d" class="ref-card-2d"></div>
-                            <div class="result-smiles" id="ref-card-smiles"></div>
-                            <div class="result-props" id="ref-card-props"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Section 0c: Generation Failure (shown only on failure) -->
+                <!-- Generation failure (shown only on failure) -->
                 <div id="generation-failure-card" class="panel-section hidden">
                     <h3 class="section-title">
                         <span class="section-icon">⚠</span> Generation Failed
@@ -1164,109 +1124,168 @@
                     </div>
                 </div>
 
-                <!-- Section 1: Generated Ligands -->
-                <div class="panel-section">
-                    <h3 class="section-title">
-                        <span class="section-icon"></span> Generated Ligands
-                    </h3>
+                <!-- Toolbar row (mockup A3): sort / show on the left, the
+                     selection actions on the right. Every control here is
+                     backed by an existing behaviour: the checkboxes, the
+                     reference overlay view and Save Selected. Hidden until a
+                     result set is on screen (a MutationObserver on
+                     #results-list in app.js — every "clear results" path
+                     already hides that list). -->
+                <div id="results-toolbar" class="results-toolbar hidden" role="toolbar"
+                    aria-label="Ligand list controls">
+                    <span class="rt-count" id="results-count">0 ligands</span>
+                    <label class="rt-field" for="results-sort">
+                        <span>sort</span>
+                        <select id="results-sort" class="rt-select" onchange="onResultsViewChange()"></select>
+                    </label>
+                    <label class="rt-field" for="results-filter">
+                        <span>show</span>
+                        <select id="results-filter" class="rt-select" onchange="onResultsViewChange()"></select>
+                    </label>
+                    <span class="rt-spacer"></span>
+                    <button id="select-all-toggle-btn" type="button" class="rt-link"
+                        onclick="toggleAllSaveCheckboxes()">Select all</button>
+                    <span class="rt-count" id="bulk-actions-count">0 selected</span>
+                    <button id="results-compare-btn" type="button" class="rt-link" onclick="compareSelectedLigands()"
+                        title="Overlay the selected ligands on the reference in 3D" disabled>Compare</button>
+                    <button id="save-selected-btn" type="button" class="rt-link" onclick="saveSelectedLigands()"
+                        title="Write the selected ligands to output/">Save selected</button>
+                </div>
+
+                <!-- The one scrolling region of the pane. A 3-column grid whose
+                     first cell is the reference (and, after a swap, the
+                     original) card; #results-list and its round wrappers are
+                     display:contents so every card is a direct grid item. -->
+                <div class="results-scroll" id="results-scroll">
                     <div id="results-placeholder" class="results-placeholder">
                         <span class="muted-text">Generated ligands will appear here after running generation.</span>
                     </div>
-                    <div id="results-list" class="results-list hidden"></div>
-                </div>
+                    <div class="results-grid" id="results-grid">
 
-                <!-- Section 1b: Bulk Actions (Select / Save / Clear) -->
-                <div id="bulk-actions" class="panel-section hidden">
-                    <h3 class="section-title">Manage</h3>
-                    <div class="bulk-actions-row">
-                        <button id="select-all-toggle-btn" class="btn btn-xs btn-outline"
-                            onclick="toggleAllSaveCheckboxes()">&#x2611; Select
-                            All</button>
-                        <span class="muted-text" id="bulk-actions-count">0 selected</span>
-                    </div>
-                    <div class="bulk-actions-row">
-                        <button class="btn btn-sm btn-outline" onclick="saveSelectedLigands()"
-                            id="save-selected-btn">&#x2913; Save Selected</button>
-                        <button class="btn btn-sm btn-outline" onclick="saveAllLigands()">&#x2913; Save All</button>
-                    </div>
-                    <button id="clear-gen-btn" class="btn btn-sm btn-danger btn-block"
-                        onclick="clearGeneratedLigands()">
-                        Clear All
-                    </button>
-                </div>
-
-                <!-- Section 2: Hydrogen Controls -->
-                <div id="gen-hs-controls" class="panel-section gen-hs-controls hidden">
-                    <h3 class="section-title">Hydrogens</h3>
-                    <div class="gen-hs-buttons">
-                        <button class="btn btn-sm btn-outline" id="btn-gen-remove-hs" onclick="removeGenHydrogens()"
-                            title="Remove hydrogens from generated ligand">Remove Hs</button>
-                        <button class="btn btn-sm btn-outline" id="btn-gen-add-hs" onclick="addGenHydrogens()"
-                            title="Add hydrogens to generated ligand">Add Hs</button>
-                    </div>
-                </div>
-
-                <!-- Section 3: Analysis (Affinity + Viz) -->
-                <div id="analysis-section" class="panel-section hidden">
-                    <h3 class="section-title">Analysis</h3>
-
-                    <div id="rank-select-controls" class="rank-select-controls hidden">
-                        <button class="affinity-panel-toggle" id="affinity-panel-toggle"
-                            onclick="toggleAffinityPanel()">
-                            <span class="affinity-panel-toggle-icon"></span>
-                            <span>Predicted Affinity</span>
-                            <span class="affinity-panel-chevron" id="affinity-panel-chevron">▸</span>
-                        </button>
-                        <div class="affinity-panel-body hidden" id="affinity-panel-body">
-                            <div class="rank-select-row">
-                                <label class="info-label" for="rank-affinity-type">Type</label>
-                                <select id="rank-affinity-type" class="select-sm" onchange="onAffinityTypeChange()">
-                                    <option value="pic50">pIC50</option>
-                                    <option value="pki">pKi</option>
-                                    <option value="pkd">pKd</option>
-                                    <option value="pec50">pEC50</option>
-                                </select>
-                            </div>
-                            <button class="btn btn-sm btn-outline btn-block affinity-dist-btn"
-                                onclick="showAffinityDistribution()">
-                                Show Distribution
-                            </button>
-                            <div class="affinity-rank-section">
-                                <div class="rank-select-row">
-                                    <label class="info-label" for="rank-top-n">Top N</label>
-                                    <input type="number" id="rank-top-n" class="input-sm" min="1" placeholder="All">
-                                    <button class="btn btn-xs btn-primary" id="rank-apply-btn"
-                                        onclick="applyRankSelect()" title="Rank and filter ligands">
-                                        Rank
-                                    </button>
-                                    <button class="btn btn-xs btn-outline hidden" id="rank-reset-btn"
-                                        onclick="resetRankSelect()" title="Reset to original order">
-                                        ↩
-                                    </button>
+                        <!-- Reference ligand (shown once a ligand is loaded) -->
+                        <div id="ref-ligand-card-section" class="results-slot hidden">
+                            <div id="ref-ligand-card" class="result-card ref-ligand-card" role="button" tabindex="0"
+                                onclick="showReferenceLigandView()">
+                                <div class="rc-thumb">
+                                    <span class="rc-rank"><span>REF</span><span class="result-title"
+                                            id="ref-card-title">Reference</span></span>
+                                    <span class="result-badge badge badge-idle rc-ha" id="ref-card-badge"></span>
+                                    <div id="ref-card-2d" class="ref-card-2d"></div>
+                                </div>
+                                <div class="result-card-content rc-meta">
+                                    <div class="rc-aff" id="ref-card-aff"></div>
+                                    <div class="result-props rc-props" id="ref-card-props"></div>
+                                    <!-- SMILES stays in the DOM for app.js; the 2D drawing replaces it visually. -->
+                                    <div class="result-smiles hidden" id="ref-card-smiles"></div>
                                 </div>
                             </div>
                         </div>
-                    </div>
 
-                    <div id="viz-controls" class="viz-controls">
-                        <button class="btn btn-sm btn-primary btn-block" onclick="showChemicalSpace()">
-                            Chemical Space
-                        </button>
-                        <button class="btn btn-sm btn-primary btn-block" onclick="showPropertySpace()">
-                            Property Space
-                        </button>
+                        <!-- Original ligand (shown after a reference swap) -->
+                        <div id="original-ligand-card-section" class="results-slot hidden">
+                            <div id="original-ligand-card" class="result-card original-ligand-card" role="button"
+                                tabindex="0" onclick="showOriginalLigand2D()">
+                                <div class="rc-thumb">
+                                    <span class="rc-rank"><span>ORIG</span><span class="result-title"
+                                            id="orig-card-title">Original</span></span>
+                                    <span class="result-badge badge badge-idle rc-ha" id="orig-card-badge"></span>
+                                    <div id="orig-card-2d" class="ref-card-2d"></div>
+                                </div>
+                                <div class="result-card-content rc-meta">
+                                    <div class="rc-aff" id="orig-card-aff"></div>
+                                    <div class="result-props rc-props" id="orig-card-props"></div>
+                                    <div class="result-smiles hidden" id="orig-card-smiles"></div>
+                                </div>
+                                <button class="set-ref-btn" onclick="event.stopPropagation(); setOriginalAsReference()"
+                                    title="Restore this ligand as the reference">Set as Reference</button>
+                            </div>
+                        </div>
+
+                        <div id="results-list" class="results-list hidden"></div>
                     </div>
                 </div>
 
-                <!-- Section 4: Active Learning -->
-                <div id="save-section" class="panel-section hidden">
-                    <h3 class="section-title">Active Learning</h3>
-                    <button class="btn btn-sm btn-primary btn-block" onclick="showActiveLearningModal()" id="al-btn"
-                        title="LoRA finetuning on selected ligands">
-                        Finetuning
-                    </button>
-                    <div id="save-status" class="save-status hidden"></div>
-                </div>
+                <!-- Everything that used to sit under the cards, folded into one
+                     disclosure pinned to the pane's bottom edge. The sections
+                     keep their ids: app.js still shows/hides each one. -->
+                <details id="results-more" class="results-more hidden">
+                    <summary>More actions</summary>
+                    <div class="results-more-body">
+
+                        <!-- Save All / Clear All (Select All, the count and Save Selected live in the toolbar) -->
+                        <div id="bulk-actions" class="panel-section hidden">
+                            <h3 class="section-title">Manage</h3>
+                            <div class="rm-row">
+                                <button class="btn btn-sm btn-outline" onclick="saveAllLigands()">&#x2913; Save
+                                    all</button>
+                                <button id="clear-gen-btn" class="btn btn-sm btn-danger"
+                                    onclick="clearGeneratedLigands()">Clear all</button>
+                            </div>
+                        </div>
+
+                        <div id="gen-hs-controls" class="panel-section gen-hs-controls hidden">
+                            <h3 class="section-title">Hydrogens</h3>
+                            <div class="gen-hs-buttons">
+                                <button class="btn btn-sm btn-outline" id="btn-gen-remove-hs"
+                                    onclick="removeGenHydrogens()"
+                                    title="Remove hydrogens from generated ligand">Remove Hs</button>
+                                <button class="btn btn-sm btn-outline" id="btn-gen-add-hs" onclick="addGenHydrogens()"
+                                    title="Add hydrogens to generated ligand">Add Hs</button>
+                            </div>
+                        </div>
+
+                        <!-- Affinity ranking. The old Chemical space / Property space
+                             / Show distribution buttons are gone: the view tabs above
+                             the viewer call the same loaders. What stays is what the
+                             tabs cannot do: choosing the affinity type (the Affinity
+                             tab reads #rank-affinity-type) and Top-N rank & select. -->
+                        <div id="analysis-section" class="panel-section hidden">
+                            <h3 class="section-title">Affinity ranking</h3>
+                            <div id="rank-select-controls" class="rank-select-controls hidden">
+                                <button class="affinity-panel-toggle" id="affinity-panel-toggle"
+                                    onclick="toggleAffinityPanel()">
+                                    <span class="affinity-panel-toggle-icon"></span>
+                                    <span>Predicted Affinity</span>
+                                    <span class="affinity-panel-chevron" id="affinity-panel-chevron">▸</span>
+                                </button>
+                                <div class="affinity-panel-body hidden" id="affinity-panel-body">
+                                    <div class="rank-select-row">
+                                        <label class="info-label" for="rank-affinity-type">Type</label>
+                                        <select id="rank-affinity-type" class="select-sm"
+                                            onchange="onAffinityTypeChange()">
+                                            <option value="pic50">pIC50</option>
+                                            <option value="pki">pKi</option>
+                                            <option value="pkd">pKd</option>
+                                            <option value="pec50">pEC50</option>
+                                        </select>
+                                    </div>
+                                    <div class="affinity-rank-section">
+                                        <div class="rank-select-row">
+                                            <label class="info-label" for="rank-top-n">Top N</label>
+                                            <input type="number" id="rank-top-n" class="input-sm" min="1"
+                                                placeholder="All">
+                                            <button class="btn btn-xs btn-primary" id="rank-apply-btn"
+                                                onclick="applyRankSelect()" title="Rank and filter ligands">
+                                                Rank
+                                            </button>
+                                            <button class="btn btn-xs btn-outline hidden" id="rank-reset-btn"
+                                                onclick="resetRankSelect()" title="Reset to original order">
+                                                ↩
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="save-section" class="panel-section hidden">
+                            <h3 class="section-title">Active Learning</h3>
+                            <button class="btn btn-sm btn-primary" onclick="showActiveLearningModal()" id="al-btn"
+                                title="LoRA finetuning on selected ligands">
+                                Finetuning
+                            </button>
+                            <div id="save-status" class="save-status hidden"></div>
+                        </div>
 
                 <!-- Section 5: Generation Summary -->
                 <div id="gen-summary" class="panel-section hidden">
@@ -1304,6 +1323,8 @@
                     </h3>
                     <div id="metrics-log" class="metrics-log"></div>
                 </div>
+                    </div>
+                </details>
             </aside>
         </div><!-- end .main-container -->
 
@@ -1531,7 +1552,7 @@
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/app.js?v=20261203-priism4"></script>
+    <script src="/static/app.js?v=20261203-priism5"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

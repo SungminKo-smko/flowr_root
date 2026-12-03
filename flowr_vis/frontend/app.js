@@ -377,6 +377,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Start with landing page
     initLandingPage();
     initRDKitLib();
+    _initResultsPane();
 
     // Keyboard activation for role="button" elements (logo, ligand cards) that
     // carry only onclick handlers — Enter/Space should activate them too.
@@ -4135,6 +4136,402 @@ function pollGeneration(jobId, progressFill, progressText, signal) {
 }
 
 // =========================================================================
+// Results grid — cards, 2D thumbnails, sort / show
+//
+// Every number on a card is read from the data the run actually returned
+// (result.properties, the SDF-derived reference affinity). A field whose data
+// is absent is left out — or shown as an em dash where its neighbours have
+// one — and never filled with a placeholder. Today the worker returns
+// MolWt / LogP / TPSA / H-bond / rotor counts for every ligand and
+// pic50 / pki / pkd / pec50 only from an affinity-head checkpoint; it does NOT
+// return per-ligand PoseBusters, strain, QED or SA (PB and strain are logged
+// as run-level means only). The optional keys read below (_ligandFields) make
+// those cells appear on their own if the worker ever starts sending them.
+// =========================================================================
+
+const _AFF_KEYS = ['pic50', 'pki', 'pkd', 'pec50'];
+
+/** Finite number or null — never NaN, never a stringified placeholder. */
+function _fin(v) {
+    const n = typeof v === 'string' ? Number.parseFloat(v) : v;
+    return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
+/** First finite value among `keys` of `p` (workers use aliases + RDKit names). */
+function _pick(p, keys) {
+    for (const k of keys) {
+        const n = _fin(p?.[k]);
+        if (n !== null) return n;
+    }
+    return null;
+}
+
+/**
+ * Everything a card can show for one property dict.
+ * @returns {{aff: {key:string,label:string,value:number}[], pb: (boolean|null),
+ *            cells: [string,string][], ha: (number|null)}}
+ */
+function _ligandFields(p) {
+    const aff = [];
+    for (const key of _AFF_KEYS) {
+        const v = _fin(p?.[key]);
+        if (v !== null) aff.push({ key, label: _AFFINITY_LABELS[key], value: v });
+    }
+    const pbRaw = p?.pb_valid ?? p?.pb_pass ?? p?.posebusters_valid;
+    const pb = pbRaw == null ? null : (pbRaw === true || pbRaw === 1 || pbRaw === 'True' || pbRaw === 'true');
+
+    const cells = [];
+    const add = (label, v, dp) => { if (v !== null) cells.push([label, v.toFixed(dp)]); };
+    add('MW', _pick(p, ['mol_weight', 'MolWt']), 1);
+    add('LogP', _pick(p, ['logp', 'LogP']), 1);
+    add('TPSA', _pick(p, ['tpsa', 'TPSA']), 0);
+    add('QED', _pick(p, ['qed', 'QED']), 2);
+    add('SA', _pick(p, ['sa', 'SA', 'sa_score']), 1);
+    add('strain', _pick(p, ['strain', 'strain_energy']), 1);
+    // The mockup's 6-cell grid; QED / SA / strain have no data today, so the
+    // remaining cells are filled with other properties the worker does return.
+    add('HBD', _pick(p, ['NumHDonors']), 0);
+    add('HBA', _pick(p, ['NumHAcceptors']), 0);
+    add('RotB', _pick(p, ['NumRotatableBonds']), 0);
+    return { aff, pb, cells: cells.slice(0, 6), ha: _pick(p, ['num_heavy_atoms', 'NumHeavyAtoms']) };
+}
+
+/** Run-level facts the cards and the toolbar both need. Rebuilt per render. */
+let _resultsCtx = { hasAff: false, primary: null, affKeys: [], hasPb: false, hasQed: false };
+
+function _syncResultsCtx(results) {
+    const affKeys = _AFF_KEYS.filter(k => (results || []).some(r => _fin(r.properties?.[k]) !== null));
+    _resultsCtx = {
+        hasAff: affKeys.length > 0,
+        primary: affKeys[0] || null,
+        affKeys,
+        hasPb: (results || []).some(r => _ligandFields(r.properties).pb !== null),
+        hasQed: (results || []).some(r => _pick(r.properties, ['qed', 'QED']) !== null),
+    };
+}
+
+/** Reference affinity as detected from the uploaded SDF (shown in the setup pane's info card). */
+function _refAffinity() {
+    const el = document.getElementById('ligand-ref-affinity');
+    if (!el || el.closest('.info-row')?.classList.contains('hidden')) return null;
+    const m = /^\s*(p[A-Za-z0-9]+)\s*:\s*(-?\d+(?:\.\d+)?)/.exec(el.textContent || '');
+    return m ? { label: m[1], key: m[1].toLowerCase(), value: Number(m[2]) } : null;
+}
+
+/**
+ * The affinity type a card leads with: the one the list is sorted by when the
+ * sort is an affinity, otherwise the first type the run produced (pIC50 first).
+ */
+function _leadAffKey() {
+    const m = /^aff:(\w+)$/.exec(_resultsView.sort || '');
+    return m ? m[1] : _resultsCtx.primary;
+}
+
+/** Inner HTML of a card's .rc-aff row ('' = no row). Other types go in the tooltip. */
+function _affRowHtml(f, { force = false } = {}) {
+    const main = f.aff.find(a => a.key === _leadAffKey()) || f.aff[0];
+    if (!main && !force) return '';
+    if (!main) return '<b class="rc-na">\u2014</b><span>n/a</span>';
+    return `<b>${main.value.toFixed(2)}</b><span>${escapeHtml(main.label)}</span>`;
+}
+
+function _affTitle(f) {
+    return f.aff.map(a => `${a.label} ${a.value.toFixed(2)}`).join('  \u00b7  ');
+}
+
+function _propsHtml(cells) {
+    return cells.map(([k, v]) => `<span>${escapeHtml(k)}<em>${escapeHtml(v)}</em></span>`).join('');
+}
+
+// ── 2D thumbnails ──
+// Same RDKit.js drawing path as the floating 2D overlay (get_svg_with_highlights),
+// but drawn lazily — an IntersectionObserver draws a card only when it nears the
+// viewport — and memoised by SMILES, so 500 cards cost ~a screenful of draws.
+const _thumbCache = new Map();
+let _thumbIO = null;
+
+function _rgbUnit(hex) {
+    return _hexToRgb(hex).map(c => Number((c / 255).toFixed(4)));
+}
+
+/**
+ * RDKit's '-1' default entry does not reach elements that have a palette entry
+ * of their own (C, halogens, S, P ...), so every common element is listed: all
+ * of them take the stroke colour except N and O, which take two tokens.
+ */
+function _thumbPalette(stroke) {
+    const pal = {};
+    for (const z of [1, 5, 6, 9, 14, 15, 16, 17, 34, 35, 53]) pal[String(z)] = _rgbUnit(stroke);
+    pal['-1'] = _rgbUnit(stroke);
+    pal['7'] = _rgbUnit(PALETTE.success);
+    pal['8'] = _rgbUnit(PALETTE.danger);
+    return pal;
+}
+
+/** @returns {string|null} SVG markup, or null if RDKit is not ready / cannot parse. */
+function _molThumbSvg(smiles, variant) {
+    if (!RDKitModule || !smiles) return null;
+    const key = `${variant}|${smiles}`;
+    if (_thumbCache.has(key)) return _thumbCache.get(key);
+    let mol = null;
+    let svg = null;
+    try {
+        mol = RDKitModule.get_mol(smiles);
+        if (mol) {
+            try { mol.remove_all_hs(); } catch (e) { console.debug('remove_all_hs:', e.message); }
+            // Strokes are ink (gold for reference-family cards); only N and O
+            // take a colour, both from existing tokens, as in the mockup.
+            const stroke = variant === 'ref' ? PALETTE.reference : PALETTE.ink;
+            svg = mol.get_svg_with_highlights(JSON.stringify({
+                width: 220, height: 92, bondLineWidth: 1.6, padding: 0.1,
+                clearBackground: false,
+                atomColourPalette: _thumbPalette(stroke),
+            }));
+        }
+    } catch (e) {
+        console.debug('Thumbnail draw failed:', e.message);
+    } finally {
+        if (mol) try { mol.delete(); } catch (e) { console.debug('Mol cleanup:', e.message); }
+    }
+    if (svg) _thumbCache.set(key, svg);
+    return svg;
+}
+
+function _drawThumb(host, tries = 0) {
+    if (!host || host.dataset.drawn) return;
+    if (!RDKitModule) {
+        // RDKit.js loads asynchronously; cards can render before it is up.
+        if (tries < 40) setTimeout(() => _drawThumb(host, tries + 1), 250);
+        return;
+    }
+    const svg = _molThumbSvg(host.dataset.smiles, host.dataset.variant || 'gen');
+    if (svg) { host.innerHTML = svg; host.dataset.drawn = '1'; }
+}
+
+function _observeThumb(host) {
+    if (!('IntersectionObserver' in window)) { _drawThumb(host); return; }
+    if (!_thumbIO) {
+        // root:null (the viewport) on purpose: at <=1024px the pane stops being
+        // the scroller and the page scrolls instead; a viewport root handles both.
+        _thumbIO = new IntersectionObserver((entries) => {
+            for (const e of entries) {
+                if (!e.isIntersecting) continue;
+                _thumbIO.unobserve(e.target);
+                _drawThumb(e.target);
+            }
+        }, { rootMargin: '240px 0px' });
+    }
+    _thumbIO.observe(host);
+}
+
+/** Build one ligand card. `i` indexes state.generatedResults (or the round's results when prev). */
+function _buildLigandCard(result, i, opts = {}) {
+    const prev = !!opts.prev;
+    const f = _ligandFields(result.properties);
+    const card = document.createElement('div');
+    card.className = prev ? 'result-card result-card-prev' : 'result-card';
+    card.dataset.idx = String(i);
+    if (!prev) {
+        card.setAttribute('role', 'button');
+        card.tabIndex = 0;
+        card.onclick = (e) => {
+            if (e.target.classList.contains('result-card-checkbox')) return;
+            if (e.target.closest('.set-ref-btn')) return;
+            showGeneratedLigand(i);
+        };
+    }
+    const aff = _affRowHtml(f, { force: _resultsCtx.hasAff });
+    const pbHtml = f.pb === null ? '' :
+        `<span class="rc-pb ${f.pb ? 'pass' : 'fail'}">${f.pb ? 'PB ✓' : 'PB ✗'}</span>`;
+    const haHtml = (f.pb === null && f.ha !== null) ? `<span class="rc-ha">${f.ha} HA</span>` : '';
+    card.innerHTML = `
+        <div class="rc-thumb" title="${escapeHtml(result.smiles || '')}">
+            ${prev ? '' : `<input type="checkbox" class="result-card-checkbox save-ligand-cb" data-idx="${i}"
+                   aria-label="Select ligand #${i + 1}"
+                   onchange="event.stopPropagation(); updateSaveSelectedCount()">`}
+            <span class="rc-rank">#${i + 1}</span>
+            ${pbHtml}${haHtml}
+            <div class="rc-draw" data-smiles="${escapeHtml(result.smiles || '')}" data-variant="gen"></div>
+        </div>
+        <div class="result-card-content rc-meta">
+            ${aff ? `<div class="rc-aff" title="${escapeHtml(_affTitle(f))}">${aff}</div>` : ''}
+            <div class="result-props rc-props">${_propsHtml(f.cells)}</div>
+        </div>
+        ${prev ? '' : '<button class="set-ref-btn" onclick="event.stopPropagation(); setAsReference(' + i + ')" title="Use this ligand as the new reference">Set as Reference</button>'}
+    `;
+    _observeThumb(card.querySelector('.rc-draw'));
+    return card;
+}
+
+/** Cards of the current round, in their on-screen order. */
+function _currentRoundCards() {
+    const body = document.querySelector('#results-list .current-round-body');
+    return body ? Array.from(body.querySelectorAll(':scope > .result-card[data-idx]')) : [];
+}
+
+// ── Toolbar: sort + show ──
+let _resultsView = { sort: null, filter: 'all' };
+
+const _SORTS = {
+    gen: { label: 'generated', get: (r, i) => i, dir: 1 },
+    qed: { label: 'QED ↓', get: r => _pick(r.properties, ['qed', 'QED']), dir: -1 },
+    mw: { label: 'MW ↑', get: r => _pick(r.properties, ['mol_weight', 'MolWt']), dir: 1 },
+    logp: { label: 'LogP ↑', get: r => _pick(r.properties, ['logp', 'LogP']), dir: 1 },
+    tpsa: { label: 'TPSA ↑', get: r => _pick(r.properties, ['tpsa', 'TPSA']), dir: 1 },
+    ha: { label: 'heavy atoms ↑', get: r => _pick(r.properties, ['num_heavy_atoms', 'NumHeavyAtoms']), dir: 1 },
+};
+
+function _sortOptions() {
+    const opts = _resultsCtx.affKeys.map(k => ({
+        value: `aff:${k}`, label: `${_AFFINITY_LABELS[k]} ↓`,
+        get: r => _fin(r.properties?.[k]), dir: -1,
+    }));
+    if (_resultsCtx.hasQed) opts.push({ value: 'qed', ..._SORTS.qed });
+    opts.push({ value: 'gen', ..._SORTS.gen });
+    for (const k of ['mw', 'logp', 'tpsa', 'ha']) opts.push({ value: k, ..._SORTS[k] });
+    return opts;
+}
+
+function _filterOptions() {
+    const opts = [['all', 'All'], ['selected', 'Selected']];
+    if (_resultsCtx.hasPb) opts.push(['pb', 'PB pass']);
+    const ra = _refAffinity();
+    if (ra && _resultsCtx.affKeys.includes(ra.key)) opts.push(['beat', `≥ reference ${ra.label}`]);
+    return opts;
+}
+
+/** (Re)fill the two <select>s for the current result set, keeping a still-valid choice. */
+function _populateResultsControls() {
+    const sortSel = document.getElementById('results-sort');
+    const filtSel = document.getElementById('results-filter');
+    if (!sortSel || !filtSel) return;
+    const sorts = _sortOptions();
+    // Default: best predicted affinity first; else QED; else generation order.
+    if (!sorts.some(o => o.value === _resultsView.sort)) _resultsView.sort = sorts[0].value;
+    sortSel.innerHTML = sorts.map(o =>
+        `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join('');
+    sortSel.value = _resultsView.sort;
+    const filts = _filterOptions();
+    if (!filts.some(o => o[0] === _resultsView.filter)) _resultsView.filter = 'all';
+    filtSel.innerHTML = filts.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join('');
+    filtSel.value = _resultsView.filter;
+}
+
+function onResultsViewChange() {
+    _resultsView.sort = document.getElementById('results-sort')?.value || _resultsView.sort;
+    _resultsView.filter = document.getElementById('results-filter')?.value || 'all';
+    _applyResultsView();
+}
+
+/**
+ * Re-order and filter the current round's cards in the DOM. Cards keep their
+ * data-idx (an index into state.generatedResults), so selection, checkboxes,
+ * Set as Reference and the analysis plots are untouched by a re-sort — only
+ * the visual (and tab) order changes.
+ */
+function _applyResultsView() {
+    const cards = _currentRoundCards();
+    if (cards.length === 0) return;
+    const results = state.generatedResults || [];
+    const spec = _sortOptions().find(o => o.value === _resultsView.sort) || _sortOptions()[0];
+    const keyed = cards.map(c => {
+        const idx = Number(c.dataset.idx);
+        return { c, idx, v: spec.get(results[idx] || {}, idx) };
+    });
+    keyed.sort((a, b) => {
+        // Missing values sink to the end whichever way the key runs.
+        if (a.v === null && b.v === null) return a.idx - b.idx;
+        if (a.v === null) return 1;
+        if (b.v === null) return -1;
+        return (a.v - b.v) * spec.dir || a.idx - b.idx;
+    });
+    // Sorting by an affinity type makes that type the card's headline number.
+    const force = _resultsCtx.hasAff;
+    for (const k of keyed) {
+        const row = k.c.querySelector('.rc-aff');
+        if (row) row.innerHTML = _affRowHtml(_ligandFields(results[k.idx]?.properties), { force });
+    }
+    const body = cards[0].parentElement;
+    const frag = document.createDocumentFragment();
+    keyed.forEach(k => frag.appendChild(k.c));
+    body.appendChild(frag);
+
+    const ra = _refAffinity();
+    let shown = 0;
+    for (const { c, idx } of keyed) {
+        let ok = true;
+        if (_resultsView.filter === 'selected') {
+            ok = !!c.querySelector('.save-ligand-cb')?.checked;
+        } else if (_resultsView.filter === 'pb') {
+            ok = _ligandFields(results[idx]?.properties).pb === true;
+        } else if (_resultsView.filter === 'beat' && ra) {
+            const v = _fin(results[idx]?.properties?.[ra.key]);
+            ok = v !== null && v >= ra.value;
+        }
+        c.classList.toggle('hidden', !ok);
+        if (ok) shown++;
+    }
+    const countEl = document.getElementById('results-count');
+    if (countEl) {
+        const n = cards.length;
+        // The topbar's Results badge already says "N"; the toolbar only speaks
+        // up when a filter is hiding some (and so saves a row's worth of width).
+        countEl.textContent = `${shown} of ${n}`;
+        countEl.classList.toggle('hidden', shown === n);
+    }
+}
+
+/** Index (into state.generatedResults) of the first card on screen, or 0. */
+function _firstVisibleIdx() {
+    const c = _currentRoundCards().find(el => !el.classList.contains('hidden'));
+    return c ? Number(c.dataset.idx) : 0;
+}
+
+/**
+ * "Compare" = the existing reference overlay: the reference at full opacity
+ * with every ticked ligand drawn over it (_updateOverlayModels). No new view.
+ */
+function compareSelectedLigands() {
+    if (!state.ligandModel) {
+        showToast('No reference ligand to compare against', 'error');
+        return;
+    }
+    if (getSelectedSaveIndices().length === 0) {
+        showToast('Tick the ligands to compare first', 'error');
+        return;
+    }
+    showReferenceLigandView();
+}
+
+function _syncCompareBtn() {
+    const btn = document.getElementById('results-compare-btn');
+    if (!btn) return;
+    btn.disabled = !state.ligandModel || getSelectedSaveIndices().length === 0;
+}
+
+/**
+ * The toolbar and the "More actions" disclosure belong to a result set. Every
+ * path that clears results already hides #results-list, so follow its class
+ * rather than patching each of those sites.
+ */
+function _initResultsPane() {
+    const list = document.getElementById('results-list');
+    if (!list) return;
+    const sync = () => {
+        const has = !list.classList.contains('hidden');
+        document.getElementById('results-toolbar')?.classList.toggle('hidden', !has);
+        document.getElementById('results-more')?.classList.toggle('hidden', !has);
+        if (!has) {
+            _thumbIO?.disconnect();
+            const d = document.getElementById('results-more');
+            if (d) d.open = false;
+        }
+    };
+    new MutationObserver(sync).observe(list, { attributes: true, attributeFilter: ['class'] });
+    sync();
+}
+
+// =========================================================================
 // Results
 // =========================================================================
 
@@ -4194,47 +4591,21 @@ async function renderResults(data) { // NOSONAR
 
     // ── Current round cards (interactive — for 3D viewer) ──
     const currentBody = currentSection._body;
+    _syncResultsCtx(data.results);
+    _thumbIO?.disconnect();
+    const curFrag = document.createDocumentFragment();
     data.results.forEach((result, i) => {
         try {
-            const card = document.createElement('div');
-            card.className = 'result-card';
-            card.onclick = (e) => {
-                if (e.target.classList.contains('result-card-checkbox')) return;
-                if (e.target.closest('.set-ref-btn')) return;
-                showGeneratedLigand(i);
-            };
-
-            const mw = result.properties?.mol_weight || '–';
-            const tpsa = result.properties?.tpsa ?? result.properties?.TPSA ?? '–';
-            const logp = result.properties?.logp ?? result.properties?.LogP ?? '–';
-            const ha = result.properties?.num_heavy_atoms || '–';
-
-            card.innerHTML = `
-                <input type="checkbox" class="result-card-checkbox save-ligand-cb" data-idx="${i}"
-                       onchange="event.stopPropagation(); updateSaveSelectedCount()">
-                <div class="result-card-content">
-                    <div class="result-header">
-                        <span class="result-title">Ligand #${i + 1}</span>
-                        <span class="result-badge badge badge-idle">${escapeHtml(String(ha))} HA</span>
-                    </div>
-                    <div class="result-smiles">${escapeHtml(smilesWithoutH(result.smiles) || 'N/A')}</div>
-                    <div class="result-props">
-                        <span>MW: ${escapeHtml(String(mw))}</span>
-                        <span>TPSA: ${escapeHtml(String(tpsa))}</span>
-                        <span>logP: ${escapeHtml(String(logp))}</span>
-                    </div>
-                    <button class="set-ref-btn" onclick="event.stopPropagation(); setAsReference(${i})" title="Use this ligand as the new reference">Set as Reference</button>
-                </div>
-            `;
-            currentBody.appendChild(card);
+            curFrag.appendChild(_buildLigandCard(result, i));
         } catch (e) {
             console.error(`Failed to render result card ${i}:`, e);
             const errCard = document.createElement('div');
             errCard.className = 'result-card result-card-error';
             errCard.innerHTML = `<div class="result-card-content"><span class="result-title">Ligand #${i + 1}</span><span class="muted-text">Render error</span></div>`;
-            currentBody.appendChild(errCard);
+            curFrag.appendChild(errCard);
         }
     });
+    currentBody.appendChild(curFrag);
     currentSection.appendChild(currentBody);
 
     // ── Previous rounds (collapsed, expandable) ──
@@ -4266,27 +4637,7 @@ async function renderResults(data) { // NOSONAR
             body.className = 'prev-round-body hidden';
             round.results.forEach((result, j) => {
                 try {
-                    const card = document.createElement('div');
-                    card.className = 'result-card result-card-prev';
-                    const mw = result.properties?.mol_weight || '–';
-                    const tpsa = result.properties?.tpsa ?? result.properties?.TPSA ?? '–';
-                    const logp = result.properties?.logp ?? result.properties?.LogP ?? '–';
-                    const ha = result.properties?.num_heavy_atoms || '–';
-                    card.innerHTML = `
-                        <div class="result-card-content">
-                            <div class="result-header">
-                                <span class="result-title">Ligand #${j + 1}</span>
-                                <span class="result-badge badge badge-idle">${escapeHtml(String(ha))} HA</span>
-                            </div>
-                            <div class="result-smiles">${escapeHtml(smilesWithoutH(result.smiles) || 'N/A')}</div>
-                            <div class="result-props">
-                                <span>MW: ${escapeHtml(String(mw))}</span>
-                                <span>TPSA: ${escapeHtml(String(tpsa))}</span>
-                                <span>logP: ${escapeHtml(String(logp))}</span>
-                            </div>
-                        </div>
-                    `;
-                    body.appendChild(card);
+                    body.appendChild(_buildLigandCard(result, j, { prev: true }));
                 } catch (e) {
                     console.error(`Failed to render prev-round card ${j}:`, e);
                     const errCard = document.createElement('div');
@@ -4337,8 +4688,13 @@ async function renderResults(data) { // NOSONAR
     updateSaveSection();
     updateSaveSelectedCount();
 
+    // Toolbar: fill sort/show for this result set, then order the cards. The
+    // ligand shown first is the top card on screen, not necessarily #1.
+    _populateResultsControls();
+    _applyResultsView();
+
     // ── Show first generated ligand (this also dims the reference) ──
-    if (data.results.length > 0) showGeneratedLigand(0, { passive: true });
+    if (data.results.length > 0) showGeneratedLigand(_firstVisibleIdx(), { passive: true });
 }
 
 /**
@@ -4361,8 +4717,12 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
     if (refCard) refCard.classList.remove('active');
     const resultsList = document.getElementById('results-list');
     if (resultsList) {
-        resultsList.querySelectorAll('.result-card:not(.result-card-prev)').forEach((card, i) => {
-            card.classList.toggle('active', i === idx);
+        // By data-idx, not DOM position: the toolbar can re-order the cards.
+        resultsList.querySelectorAll('.result-card:not(.result-card-prev)').forEach((card) => {
+            const on = Number(card.dataset.idx) === idx;
+            card.classList.toggle('active', on);
+            // A pick made from a plot or the 3D view should be visible in the grid.
+            if (on && !opts.passive) card.scrollIntoView({ block: 'nearest' });
         });
     }
 
@@ -4488,30 +4848,32 @@ function _showRefLigandCard() { // NOSONAR
     const smiles = smilesWithoutH(document.getElementById('ligand-smiles')?.textContent) || '';
     if (smilesEl) smilesEl.textContent = smiles || '';
 
-    // 2D structure preview (small inline SVG via RDKit.js)
-    if (canvas && smiles && RDKitModule) {
-        let mol = null;
-        try {
-            mol = RDKitModule.get_mol(smiles);
-            if (mol) {
-                canvas.innerHTML = mol.get_svg_with_highlights(JSON.stringify({ width: 320, height: 180 }));
-            }
-        } catch (e) { console.debug('Render failed:', e.message); }
-        finally { if (mol) try { mol.delete(); } catch (e) { console.debug('Mol cleanup:', e.message); } }
-    } else if (canvas) {
-        canvas.innerHTML = '';
-    }
+    // 2D structure: same lazy/cached RDKit thumbnail as the ligand cards, in the
+    // reference's gold. The card sits in the first grid cell, so draw it now.
+    _setCardThumb(canvas, smiles, 'ref');
+    const card = document.getElementById('ref-ligand-card');
+    if (card) card.title = smiles;
 
-    // Properties
-    if (propsEl && state.refProperties) {
-        const mw = state.refProperties.MolWt ?? state.refProperties.mol_weight ?? '–';
-        const tpsa = state.refProperties.TPSA ?? state.refProperties.tpsa ?? '–';
-        const logp = state.refProperties.LogP ?? state.refProperties.logp ?? '–';
-        const fmtN = v => typeof v === 'number' ? v.toFixed(1) : v;
-        propsEl.innerHTML = `<span>MW: ${escapeHtml(String(fmtN(mw)))}</span><span>TPSA: ${escapeHtml(String(fmtN(tpsa)))}</span><span>logP: ${escapeHtml(String(fmtN(logp)))}</span>`;
-    } else if (propsEl) {
-        propsEl.innerHTML = '';
+    // Experimental affinity (from the SDF tag) and properties — only what exists.
+    const ra = _refAffinity();
+    const affEl = document.getElementById('ref-card-aff');
+    if (affEl) {
+        affEl.innerHTML = ra
+            ? `<b>${ra.value.toFixed(2)}</b><span>${escapeHtml(ra.label)} exp.</span>`
+            : (_resultsCtx.hasAff ? '<b class="rc-na">\u2014</b><span>exp. n/a</span>' : '');
+        affEl.classList.toggle('hidden', !affEl.innerHTML);
     }
+    if (propsEl) propsEl.innerHTML = _propsHtml(_ligandFields(state.refProperties).cells);
+}
+
+/** Put a drawn thumbnail into a card's 2D slot (immediately; the card is on screen). */
+function _setCardThumb(host, smiles, variant) {
+    if (!host) return;
+    host.innerHTML = '';
+    host.dataset.smiles = smiles || '';
+    host.dataset.variant = variant;
+    delete host.dataset.drawn;
+    if (smiles) _drawThumb(host);
 }
 
 /**
@@ -4543,28 +4905,18 @@ function _showOriginalLigandCard() { // NOSONAR
     const smiles = smilesWithoutH(orig.smiles_noH || orig.smiles) || '';
     if (smilesEl) smilesEl.textContent = smiles;
 
-    // 2D preview
-    if (canvas && smiles && RDKitModule) {
-        let mol = null;
-        try {
-            mol = RDKitModule.get_mol(smiles);
-            if (mol) canvas.innerHTML = mol.get_svg_with_highlights(JSON.stringify({ width: 320, height: 180 }));
-        } catch (e) { console.debug('Render failed:', e.message); }
-        finally { if (mol) try { mol.delete(); } catch (e) { console.debug('Mol cleanup:', e.message); } }
-    } else if (canvas) {
-        canvas.innerHTML = '';
-    }
+    _setCardThumb(canvas, smiles, 'ref');
+    const card = document.getElementById('original-ligand-card');
+    if (card) card.title = smiles;
 
-    // Properties
-    if (propsEl && orig.properties) {
-        const mw = orig.properties.MolWt ?? orig.properties.mol_weight ?? '–';
-        const tpsa = orig.properties.TPSA ?? orig.properties.tpsa ?? '–';
-        const logp = orig.properties.LogP ?? orig.properties.logp ?? '–';
-        const fmtN = v => typeof v === 'number' ? v.toFixed(1) : v;
-        propsEl.innerHTML = `<span>MW: ${escapeHtml(String(fmtN(mw)))}</span><span>TPSA: ${escapeHtml(String(fmtN(tpsa)))}</span><span>logP: ${escapeHtml(String(fmtN(logp)))}</span>`;
-    } else if (propsEl) {
-        propsEl.innerHTML = '';
+    const ra = orig.ref_affinity;
+    const affEl = document.getElementById('orig-card-aff');
+    if (affEl) {
+        const v = _fin(ra?.p_value);
+        affEl.innerHTML = v !== null ? `<b>${v.toFixed(2)}</b><span>${escapeHtml(ra.p_label || '')} exp.</span>` : '';
+        affEl.classList.toggle('hidden', !affEl.innerHTML);
     }
+    if (propsEl) propsEl.innerHTML = _propsHtml(_ligandFields(orig.properties).cells);
 }
 
 /** Open 2D overlay for the original ligand. */
@@ -4620,8 +4972,11 @@ async function setOriginalAsReference() {
 
         // Reference affinity
         const refAffEl = document.getElementById('ligand-ref-affinity');
-        if (refAffEl && data.ref_affinity) {
-            const ra = data.ref_affinity;
+        // /set-reference re-reads the stored SDF and can lose its affinity tag;
+        // the original ligand was captured with its tag, so fall back to that.
+        const restoredAff = data.ref_affinity || orig.ref_affinity;
+        if (refAffEl && restoredAff) {
+            const ra = restoredAff;
             refAffEl.textContent = `${ra.p_label}: ${ra.p_value.toFixed(2)}`;
             refAffEl.closest('.info-row')?.classList.remove('hidden');
         } else if (refAffEl) {
@@ -6592,6 +6947,7 @@ function updateSaveSelectedCount() {
     // Sync toggle button visual with checkbox state
     const btn = document.getElementById('select-all-toggle-btn');
     if (btn) btn.classList.toggle('btn-toggled', cbs.length > 0 && ligandCount === cbs.length);
+    _syncCompareBtn();
     _updateOverlayModels();
 }
 
@@ -9314,45 +9670,19 @@ function _rerenderResultsList() {
     };
     section.appendChild(hdr);
 
-    state.generatedResults.forEach((result, i) => {
-        const card = document.createElement('div');
-        card.className = 'result-card';
-        card.onclick = (e) => {
-            if (e.target.classList.contains('result-card-checkbox')) return;
-            if (e.target.closest('.set-ref-btn')) return;
-            showGeneratedLigand(i);
-        };
-
-        const mw = result.properties?.mol_weight || '–';
-        const tpsa = result.properties?.tpsa ?? result.properties?.TPSA ?? '–';
-        const logp = result.properties?.logp ?? result.properties?.LogP ?? '–';
-        const ha = result.properties?.num_heavy_atoms || '–';
-
-        card.innerHTML = `
-            <input type="checkbox" class="result-card-checkbox save-ligand-cb" data-idx="${i}"
-                   onchange="event.stopPropagation(); updateSaveSelectedCount()">
-            <div class="result-card-content">
-                <div class="result-header">
-                    <span class="result-title">Ligand #${i + 1}</span>
-                    <span class="result-badge badge badge-idle">${escapeHtml(String(ha))} HA</span>
-                </div>
-                <div class="result-smiles">${escapeHtml(smilesWithoutH(result.smiles) || 'N/A')}</div>
-                <div class="result-props">
-                    <span>MW: ${escapeHtml(String(mw))}</span>
-                    <span>TPSA: ${escapeHtml(String(tpsa))}</span>
-                    <span>logP: ${escapeHtml(String(logp))}</span>
-                </div>
-                <button class="set-ref-btn" onclick="event.stopPropagation(); setAsReference(${i})" title="Use this ligand as the new reference">Set as Reference</button>
-            </div>
-        `;
-        body.appendChild(card);
-    });
+    _syncResultsCtx(state.generatedResults);
+    _thumbIO?.disconnect();
+    const frag = document.createDocumentFragment();
+    state.generatedResults.forEach((result, i) => frag.appendChild(_buildLigandCard(result, i)));
+    body.appendChild(frag);
 
     section.appendChild(body);
     list.appendChild(section);
     updateSaveSelectedCount();
+    _populateResultsControls();
+    _applyResultsView();
 
-    if (state.generatedResults.length > 0) showGeneratedLigand(0, { passive: true });
+    if (state.generatedResults.length > 0) showGeneratedLigand(_firstVisibleIdx(), { passive: true });
 }
 
 async function applyRankSelect() {
