@@ -1,6 +1,6 @@
 """
-FLOWR GPU Worker Service
-========================
+PRIISM GPU Worker Service
+=========================
 Standalone FastAPI service that handles GPU-intensive ligand generation.
 This worker is designed to run on a GPU-equipped machine (AWS GPU instance,
 etc.) and is called by the lightweight CPU-only frontend server when the
@@ -15,7 +15,7 @@ Endpoints
 - GET  /health            Liveness probe
 
 The worker downloads input files (protein PDB, ligand SDF) from URLs
-provided by the frontend server, runs FLOWR generation, and returns
+provided by the frontend server, runs PRIISM generation, and returns
 the results as JSON.
 """
 
@@ -181,7 +181,7 @@ CKPT_PATH = os.environ.get("FLOWR_CKPT_PATH", str(DEFAULT_CKPT_PATH))
 # ---------------------------------------------------------------------------
 # App setup
 # ---------------------------------------------------------------------------
-app = FastAPI(title="FLOWR GPU Worker", version="0.1.0")
+app = FastAPI(title="PRIISM GPU Worker", version="0.1.0")
 
 app.add_middleware(
     CORSMiddleware,

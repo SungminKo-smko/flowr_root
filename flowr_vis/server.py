@@ -1,7 +1,7 @@
 """
-FLOWR Visualization Server (CPU-only Frontend Server)
-=====================================================
-Lightweight FastAPI backend for the FLOWR ligand generation web interface.
+PRIISM Visualization Server (CPU-only Frontend Server)
+======================================================
+Lightweight FastAPI backend for the PRIISM ligand generation web interface.
 Handles file uploads, preprocessing, atom selection, molecule visualization,
 and interaction computation — all on CPU with NO PyTorch dependency.
 
@@ -217,7 +217,7 @@ async def lifespan(app_instance: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="FLOWR Visualization", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="PRIISM Visualization", version="0.3.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
