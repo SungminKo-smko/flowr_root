@@ -1177,7 +1177,7 @@ function resetCurrentSession(silent = false) { // NOSONAR
 
 function initViewer() {
     const container = document.getElementById('viewer3d');
-    state.viewer = $3Dmol.createViewer(container, {
+    state.viewer = ViewerAdapter.create(container, {
         backgroundColor: COLORS.bgViewer,
         antialias: true,
         id: 'mol-viewer',
@@ -3253,9 +3253,9 @@ function toggleSurface() {
 
     if (state.surfaceOn) {
         btn.classList.add('active');
-        $3Dmol.setSyncSurface(true);
+        state.viewer.setSyncSurface(true);
         state.viewer.addSurface(
-            $3Dmol.SurfaceType.VDW,
+            state.viewer.SurfaceType.VDW,
             { opacity: 0.65, color: COLORS.proteinSurface },
             { model: state.proteinModel }
         );
