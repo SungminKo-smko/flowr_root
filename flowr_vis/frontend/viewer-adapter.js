@@ -3,7 +3,7 @@
  * Stage 0 of the 3Dmol -> Mol* migration: only the 3Dmol backend exists and
  * every call is a pass-through with 3Dmol's own signatures, so call sites and
  * behaviour are unchanged. Later stages add other backends behind the
- * `?viewer=` URL flag / localStorage `priism.viewer`.
+ * `?viewer=` URL flag (wins) / localStorage `priism.viewer`.
  *
  * Usage: const v = ViewerAdapter.create(containerEl, opts);  v.addModel(...)
  */
@@ -18,14 +18,14 @@
         if (!want) {
             try { want = localStorage.getItem('priism.viewer'); } catch (e) { /* ignore */ }
         }
-        return want ? String(want).toLowerCase() : '3dmol';
+        return want ? String(want).toLowerCase() : 'molstar';
     }
 
     function _resolveBackend() {
         const want = _requestedBackend();
         if (!IMPLEMENTED.includes(want)) {
-            console.warn('[ViewerAdapter] viewer backend "' + want + '" is not implemented; falling back to 3Dmol.');
-            return '3dmol';
+            console.warn('[ViewerAdapter] viewer backend "' + want + '" is not implemented; falling back to Mol*.');
+            return 'molstar';
         }
         return want;
     }
@@ -58,7 +58,7 @@
 
     /* ======================================================================
        Mol* backend (stage 1: protein + ligand display, camera, resize).
-       Opt-in via ?viewer=molstar / localStorage priism.viewer=molstar.
+       Default backend. ?viewer=3dmol / localStorage priism.viewer=3dmol selects legacy 3Dmol.
        The Mol* bundle is loaded lazily; every mutating call is queued behind
        init so the synchronous 3Dmol-shaped API of app.js keeps working.
        Verbs outside stage 1 are logged no-ops.
