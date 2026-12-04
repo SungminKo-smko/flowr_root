@@ -9,8 +9,6 @@
         content="PRIISM (Predictive Research Intelligence Integrating Structure &amp; Morphology) — ligand generation">
     <!-- Note: inline onclick handlers are present for historical reasons; consider migrating to addEventListener. -->
 
-    <!-- 3Dmol.js for molecular visualization -->
-    <script src="/static/lib/3Dmol-min.js"></script>
 
     <!-- RDKit.js for 2D molecular rendering -->
     <script src="/static/lib/RDKit_minimal.js"></script>
@@ -27,7 +25,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261204-priism16">
+    <link rel="stylesheet" href="/static/style.css?v=20261204-priism17">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -422,22 +420,6 @@
                             </svg> Prior Cloud
                         </button>
                     </div>
-                    <div class="toolbar-sep sbdd-only" id="molstar-sep"></div>
-                    <div class="toolbar-group sbdd-only" id="molstar-group">
-                        <button class="toolbar-btn sbdd-only" onclick="toggleMolstar()" id="btn-molstar"
-                            title="Open Molstar viewer">
-                            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" stroke="currentColor"
-                                stroke-width="1.3" style="vertical-align: -3px">
-                                <circle cx="7.5" cy="7.5" r="5.5" />
-                                <circle cx="7.5" cy="7.5" r="2" fill="currentColor" opacity="0.3" />
-                                <line x1="7.5" y1="2" x2="7.5" y2="4" />
-                                <line x1="7.5" y1="11" x2="7.5" y2="13" />
-                                <line x1="2" y1="7.5" x2="4" y2="7.5" />
-                                <line x1="11" y1="7.5" x2="13" y2="7.5" />
-                            </svg> Explore
-                        </button>
-                    </div>
-
                     <!-- Analysis-view controls. Hidden unless their view is
                          the active one; setViewerView() owns the toggling. -->
                     <div class="toolbar-group view-ctl hidden" id="chemspace-controls">
@@ -458,21 +440,6 @@
                     </div>
                 </div>
                 <div id="viewer3d" class="viewer3d-canvas"></div>
-                <!-- Molstar iframe overlay (hidden by default) -->
-                <div id="molstar-overlay" class="molstar-overlay" style="display: none;">
-                    <div class="molstar-overlay-header">
-                        <span class="molstar-overlay-title">Mol* Explorer</span>
-                        <button class="molstar-close-btn" onclick="closeMolstar()" title="Close Molstar viewer">
-                            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-linecap="round">
-                                <line x1="2" y1="2" x2="12" y2="12" />
-                                <line x1="12" y1="2" x2="2" y2="12" />
-                            </svg>
-                        </button>
-                    </div>
-                    <iframe id="molstar-frame" class="molstar-frame" sandbox="allow-scripts allow-same-origin"
-                        title="Molstar Viewer"></iframe>
-                </div>
                 <div id="residue-hover-card" class="residue-hover-card" style="display: none;">
                     <span id="residue-hover-name" class="hover-res-name"></span>
                     <span class="hover-sep">&middot;</span>
@@ -1640,8 +1607,8 @@
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/viewer-adapter.js?v=20261204-priism16"></script>
-    <script src="/static/app.js?v=20261204-priism16"></script>
+    <script src="/static/viewer-adapter.js?v=20261204-priism17"></script>
+    <script src="/static/app.js?v=20261204-priism17"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

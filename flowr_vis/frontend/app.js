@@ -27,7 +27,7 @@ async function authFetch(url, options = {}) {
    and the fragment-growing prior cloud were all hard-coded here. They are
    now the tokens --selected-viewer, --kept-viewer, --prior-cloud and
    --prior-center, so the viewer and the legends that describe it cannot
-   drift. 3Dmol wants colours as integers rather than CSS strings; that
+   drift. The viewer wants colours as integers rather than CSS strings; that
    conversion happens once in the VIEWER block below (`_hexToInt`), never at
    a call site, so a token stays the only place a value is written.
    ========================================================================== */
@@ -51,7 +51,7 @@ function _hexToRgb(hex) {
     ];
 }
 
-/** `#RRGGBB` → the plain integer 3Dmol wants for a colour (0xRRGGBB). */
+/** `#RRGGBB` → the plain integer the viewer wants for a colour (0xRRGGBB). */
 function _hexToInt(hex) {
     const [r, g, b] = _hexToRgb(hex);
     return (r << 16) | (g << 8) | b;
@@ -221,7 +221,7 @@ const VIEWER = {
                                      // step off the ground is enough)
     hover: VIEWER_SELECTED,          // residue-hover cartoon wash
     interactionFallback: PALETTE.ink2,
-    // Fragment-growing prior cloud. 3Dmol takes integers, not CSS strings,
+    // Fragment-growing prior cloud. The viewer takes integers, not CSS strings,
     // so the tokens are converted here — once — rather than at the call
     // sites in the prior-cloud section far below. See the :root comment in
     // style.css for how the two values were chosen.
@@ -321,7 +321,7 @@ let state = {
     pocketOnlyMode: false,           // SBDD: true when user proceeds without ligand (pocket-only de novo)
     lbddScratchMode: false,          // LBDD: true when generating from scratch (no reference)
     priorCloud: null,                // prior cloud data {center, points, ...}
-    priorCloudSpheres: [],           // 3Dmol sphere handles for the cloud
+    priorCloudSpheres: [],           // viewer sphere handles for the cloud
     priorCloudVisible: true,         // visibility toggle for the prior cloud
     priorCloudPlacing: false,        // whether the prior cloud is in placement/drag mode
     _priorDrag: null,                // transient drag state {startX, startY, startCenter, startPoints}
@@ -335,11 +335,8 @@ let state = {
     _hoveredResidue: null,               // {resi, chain} of hovered protein residue (or null)
     _cachedBindingSiteSerials: null,     // cached result of _getBindingSiteSerials (invalidated on protein/ligand change)
     activeView: 'ref',                   // 'ref' | 'gen' — which ligand is shown full-atom
-    selectedOverlayModels: [],           // 3Dmol models for transparent selected-ligand overlays
     refProperties: null,                 // reference ligand properties from upload
     originalLigand: null,                // original ligand data (before first set-as-reference swap)
-    molstarOpen: false,                  // whether the Molstar overlay is currently visible
-    molstarReady: false,                 // whether the Molstar iframe has signalled 'ready'
 };
 
 // ── RDKit.js module (loaded asynchronously) ──
@@ -418,19 +415,6 @@ function initMainApp() {
     initPropertyFilterToggle();
     initAdmeFilterToggle();
 
-    // Molstar postMessage listener
-    window.addEventListener('message', function (event) {
-        if (event.origin !== window.location.origin) return;
-        const data = event.data;
-        if (!data || data.source !== 'molstar-embed') return;
-
-        if (data.status === 'ready') {
-            state.molstarReady = true;
-            sendStructureToMolstar();
-        } else if (data.status === 'error') {
-            console.warn('Molstar error:', data.message);
-        }
-    });
     // Task 2: Hide sidebar sections until both protein and ligand are uploaded
     _updateSidebarVisibility();
 
@@ -1188,9 +1172,8 @@ function initViewer() {
         id: 'mol-viewer',
         hoverDuration: 250,
     });
-    // NOTE: Do NOT call setClickable here — no models exist yet.
-    // setClickable is applied in renderLigand() and reapplied after every
-    // setStyle call in reapplyClickable().
+    // No picking is registered here (no models exist yet): renderLigand() and
+    // renderProtein() register it per model, and it survives restyling.
     state.viewer.render();
     _attachLassoListeners();
 
@@ -1203,11 +1186,6 @@ function initViewer() {
     // Clear residue hover when cursor leaves the viewer canvas
     container.addEventListener('mouseleave', function () {
         state._mouseInViewer = false;
-        // Cancel 3Dmol's pending hoverTimeout to prevent stale hover-in callbacks
-        if (state.viewer && state.viewer.hoverTimeout) {
-            clearTimeout(state.viewer.hoverTimeout);
-            state.viewer.hoverTimeout = null;
-        }
         const card = document.getElementById('residue-hover-card');
         if (card) card.style.display = 'none';
         _clearHoverHighlight();
@@ -2176,7 +2154,7 @@ function renderProtein(pdbData, format) {
     state.proteinModel = state.viewer.addModel(pdbData, fmt);
     state._cachedBindingSiteSerials = null;
     applyProteinStyle();
-    reapplyHoverable();
+    registerProteinHover();
     if (!state._restoringSession) state.viewer.zoomTo();
     state.viewer.render();
 }
@@ -2192,8 +2170,7 @@ function _getActiveLigandModel() {
 
 function applyProteinStyle() {
     // No protein model yet (e.g. a hover/clear event firing during or right
-    // after upload): nothing to style. 3Dmol's setStyle dereferences the model,
-    // so styling a null model throws. Mirrors the guard in reapplyHoverable().
+    // after upload): nothing to style.
     if (!state.proteinModel) return;
     // Base cartoon — use bolder style in protein-only view
     const isProteinView = state.viewMode === 'protein';
@@ -2283,8 +2260,8 @@ function renderLigand(sdfData) {
     // 1. Apply visual style
     applyLigandStyleBase();
 
-    // 2. Mark atoms clickable AFTER the model is added + styled
-    reapplyClickable();
+    // 2. Register atom picking for this model (it survives restyling)
+    registerLigandPicking();
 
     if (!state._restoringSession) state.viewer.zoomTo({ model: state.ligandModel }, 300);
     state.viewer.render();
@@ -2302,11 +2279,6 @@ function applyLigandStyleBase() {
     );
 }
 
-/**
- * (Re-)apply setClickable to the ligand model.
- * Must be called AFTER every setStyle that touches the ligand model,
- * because setStyle resets the internal intersection shapes used for picking.
- */
 // Modes that support shift+click atom selection
 const _ATOM_SELECT_MODES = new Set([
     'substructure_inpainting',
@@ -2316,7 +2288,8 @@ const _ATOM_SELECT_MODES = new Set([
     'core_growing',
 ]);
 
-function reapplyClickable() {
+/** Register shift+click atom picking on the reference ligand model (once per model). */
+function registerLigandPicking() {
     if (!state.ligandModel) return;
 
     state.viewer.setClickable(
@@ -2373,7 +2346,8 @@ function _clearHoverHighlight() {
     _scheduleHoverRender();
 }
 
-function reapplyHoverable() {
+/** Register the residue hover card/highlight on the protein model (once per model). */
+function registerProteinHover() {
     if (!state.proteinModel) return;
     const card = document.getElementById('residue-hover-card');
     if (!card) return;
@@ -2422,7 +2396,7 @@ function _addDualSphere(viewer, pos, color) {
         radius: SELECTION_SPHERE.inner.radius,
         color: color,
         opacity: SELECTION_SPHERE.inner.opacity,
-        selectionMarker: true,  // ignored by 3Dmol; opts the sphere in to the Mol* backend
+        selectionMarker: true,  // opts the sphere in to the Mol* selection-marker path
     });
     const outer = viewer.addSphere({
         center: pos,
@@ -2485,8 +2459,7 @@ function addAtomLabels() {
 }
 
 /**
- * Update the visual highlight of fixed vs. unfixed atoms,
- * then re-apply clickable (because setStyle nukes intersection shapes).
+ * Update the visual highlight of fixed vs. unfixed atoms.
  */
 function updateAtomHighlights() {
     if (!state.ligandModel || !state.ligandData) return;
@@ -2494,8 +2467,6 @@ function updateAtomHighlights() {
     // 1. Reset base style (Jmol colors for all atoms – no color changes)
     applyLigandStyleBase();
 
-    // 2. Restore clickable after the style reset
-    reapplyClickable();
 
     state.viewer.render();
 
@@ -2506,9 +2477,9 @@ function updateAtomHighlights() {
 function findLigandAtomIdx(clickedAtom) {
     if (!state.ligandData) return null;
 
-    // The atom object from 3Dmol already carries `index` and coordinates.
+    // The picked atom object already carries `index` and coordinates.
     // Match by 3D proximity to our server-side atom list (robust to any
-    // index mismatch between 3Dmol's internal serial and RDKit's idx).
+    // index mismatch between the viewer's serial and RDKit's idx).
     let bestIdx = null;
     let bestDist = Infinity;
 
@@ -2961,7 +2932,7 @@ function _attachLassoListeners() {
         _lassoState.active = false;
         _lassoState.pending = true;
 
-        // Block 3Dmol.js from starting its Shift+drag zoom
+        // Block Mol* from starting its own Shift+drag
         e.preventDefault();
         e.stopPropagation();
     }, true);
@@ -3020,9 +2991,6 @@ function _attachLassoListeners() {
         if (e.key === 'Escape' && _lassoState.active) _cancelLasso();
     });
 
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && state.molstarOpen) closeMolstar();
-    });
 
     container.addEventListener('click', function (e) {
         if (!e.shiftKey) return;
@@ -3134,7 +3102,7 @@ function setViewMode(mode) { // NOSONAR
     document.getElementById(`view-${mode}`).classList.add('active');
 
     if (mode === 'complex') {
-        if (state.proteinModel) { applyProteinStyle(); reapplyHoverable(); }
+        if (state.proteinModel) applyProteinStyle();
         if (state.ligandModel) {
             if (state.generatedModel !== null && state.refLigandVisible) {
                 // Keep reference ligand dimmed when a generated ligand is showing
@@ -3145,7 +3113,6 @@ function setViewMode(mode) { // NOSONAR
                         sphere: { radius: 0.15, colorscheme: 'Jmol', opacity: 0.3 },
                     }
                 );
-                reapplyClickable();
                 addAtomLabels();
             } else if (state.refLigandVisible) {
                 updateAtomHighlights();
@@ -3187,7 +3154,6 @@ function setViewMode(mode) { // NOSONAR
                     );
                 }
             }
-            reapplyHoverable();
         }
         if (state.ligandModel) state.viewer.setStyle({ model: state.ligandModel }, {});
         // Hide generated ligand in protein-only view
@@ -3219,7 +3185,6 @@ function setViewMode(mode) { // NOSONAR
                         sphere: { radius: 0.15, colorscheme: 'Jmol', opacity: 0.3 },
                     }
                 );
-                reapplyClickable();
                 addAtomLabels();
             } else if (state.refLigandVisible) {
                 updateAtomHighlights();
@@ -3260,7 +3225,6 @@ function toggleSurface() {
 
     if (state.surfaceOn) {
         btn.classList.add('active');
-        state.viewer.setSyncSurface(true);
         state.viewer.addSurface(
             state.viewer.SurfaceType.VDW,
             { opacity: 0.65, color: COLORS.proteinSurface },
@@ -3274,82 +3238,6 @@ function toggleSurface() {
     }
 }
 
-// ===== Molstar Explorer =====
-
-function toggleMolstar() {
-    if (state.molstarOpen) {
-        closeMolstar();
-    } else {
-        openMolstar();
-    }
-}
-
-function openMolstar() {
-    if (!state.proteinData?.pdb_data) {
-        showToast('Load a protein structure first', 'warning');
-        return;
-    }
-    const overlay = document.getElementById('molstar-overlay');
-    const iframe = document.getElementById('molstar-frame');
-    const btn = document.getElementById('btn-molstar');
-    state.molstarOpen = true;
-    state.molstarReady = false;
-    overlay.style.display = 'flex';
-    btn.classList.add('molstar-active');
-    document.querySelector('.viewer-container')?.classList.add('molstar-freeze');
-    iframe.src = '/static/molstar-embed.html';
-}
-
-function closeMolstar() {
-    const overlay = document.getElementById('molstar-overlay');
-    const iframe = document.getElementById('molstar-frame');
-    const btn = document.getElementById('btn-molstar');
-    state.molstarOpen = false;
-    state.molstarReady = false;
-    overlay.style.display = 'none';
-    btn.classList.remove('molstar-active');
-    document.querySelector('.viewer-container')?.classList.remove('molstar-freeze');
-    iframe.src = '';
-}
-
-function sendStructureToMolstar() {
-    const iframe = document.getElementById('molstar-frame');
-    if (!iframe?.contentWindow || !state.molstarReady) return;
-
-    let sdfData = null;
-    let ligandLabel = 'Ligand';
-
-    if (state.activeView === 'gen' && state.generatedResults?.length > 0) {
-        const activeResult = state.generatedResults[state.activeResultIdx];
-        sdfData = activeResult?.sdf_hs || activeResult?.sdf || null;
-        ligandLabel = `Generated Ligand ${state.activeResultIdx + 1}`;
-    }
-    if (!sdfData && state.ligandData?.sdf_data) {
-        sdfData = state.ligandData.sdf_data;
-        if (state.ligandData.filename) {
-            ligandLabel = state.ligandData.filename.replace(/\.(sdf|mol)$/i, '');
-        }
-    }
-
-    // Patch SDF first line with ligand name for Mol* entity labeling
-    if (sdfData) {
-        const lines = sdfData.split('\n');
-        if (lines.length > 0 && lines[0].trim() === '') {
-            lines[0] = ligandLabel;
-            sdfData = lines.join('\n');
-        }
-    }
-
-    iframe.contentWindow.postMessage({
-        type: 'load-structure',
-        pdb: state.proteinData.pdb_data,
-        sdf: sdfData,
-        proteinFormat: state.proteinData.format || 'pdb',
-        label: state.proteinData.pdb_id || 'Protein',
-        ligandLabel: ligandLabel
-    }, window.location.origin);
-}
-
 /**
  * Toggle full-atom stick representation of the entire protein.
  */
@@ -3358,7 +3246,6 @@ function toggleFullAtom() {
     state.proteinFullAtom = !state.proteinFullAtom;
     document.getElementById('btn-full-atom')?.classList.toggle('active', state.proteinFullAtom);
     applyProteinStyle();
-    reapplyHoverable();
     state.viewer.render();
 }
 
@@ -3376,7 +3263,6 @@ function toggleBindingSite() {
     document.getElementById('btn-binding-site')?.classList.toggle('active', state.bindingSiteVisible);
     state._cachedBindingSiteSerials = null;
     applyProteinStyle();
-    reapplyHoverable();
     state.viewer.render();
 }
 
@@ -3412,7 +3298,7 @@ function clearGeneratedLigands() {
 }
 
 /**
- * Remove all overlay models from the viewer and clear the tracking array.
+ * Remove all cached overlay models from the viewer.
  */
 function _clearOverlayModels() {
     if (!state.viewer) return;
@@ -3422,10 +3308,6 @@ function _clearOverlayModels() {
         });
         state._overlayCache.clear();
     }
-    state.selectedOverlayModels.forEach(m => {
-        try { state.viewer.removeModel(m); } catch (e) { console.debug('Model already removed:', e.message); }
-    });
-    state.selectedOverlayModels = [];
 }
 
 /**
@@ -3691,7 +3573,6 @@ function toggleRefLigandVisibility() {
                 }
             );
         }
-        reapplyClickable();
         // Re-show atom labels and selection spheres
         addAtomLabels();
         // Re-show auto-highlight if an inpainting mode is active
@@ -5007,8 +4888,6 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
             } else {
                 state.viewer.setStyle({ model: state.ligandModel }, {});
             }
-            // Restore clickable after setStyle (which resets intersection shapes)
-            reapplyClickable();
         }
 
         // Add generated ligand – pick the correct SDF based on H visibility preference
@@ -5029,11 +4908,10 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
             // Invalidate binding-site cache when fallback ligand changes
             if (!state.ligandModel) state._cachedBindingSiteSerials = null;
             applyProteinStyle();
-            reapplyHoverable();
         }
 
-        // Clean up any overlay models from reference view (Mol*: just hide them)
-        if (state.viewer.backend === 'molstar') _updateOverlayModels(); else _clearOverlayModels();
+        // Overlay models from the reference view are just hidden, not destroyed
+        _updateOverlayModels();
 
         state.viewer.render();
 
@@ -5328,7 +5206,6 @@ function showReferenceLigandView(opts = {}) {
     // Show reference ligand full-atom
     state.refLigandVisible = true;
     applyLigandStyleBase();
-    reapplyClickable();
 
     // Show selected generated ligands as transparent overlays
     _updateOverlayModels();
@@ -5336,7 +5213,6 @@ function showReferenceLigandView(opts = {}) {
     // Protein
     if (state.proteinModel && state.viewMode !== 'ligand') {
         applyProteinStyle();
-        reapplyHoverable();
     }
 
     state.viewer.zoomTo({ model: state.ligandModel }, 300);
@@ -5377,10 +5253,10 @@ const _OVERLAY_STYLE = {
 };
 
 /**
- * Mol* variant: overlay models are cached per result index and toggled with
+ * Overlay models are cached per result index and toggled with
  * handle visibility, so ticking a box neither re-parses nor re-adds anything.
  */
-function _updateOverlayModelsCached() {
+function _updateOverlayModels() {
     if (!state._overlayCache) state._overlayCache = new Map();
     const cache = state._overlayCache;
     const want = new Set(state.activeView === 'ref' ? getSelectedSaveIndices() : []);
@@ -5407,33 +5283,6 @@ function _updateOverlayModelsCached() {
         state.viewer.setModelVisible(e.model, true);
     });
     cache.forEach((e, idx) => { if (!want.has(idx)) state.viewer.setModelVisible(e.model, false); });
-    state.viewer.render();
-}
-
-function _updateOverlayModels() {
-    if (state.viewer && state.viewer.backend === 'molstar') { _updateOverlayModelsCached(); return; }
-    // Always clean up existing overlays first
-    _clearOverlayModels();
-
-    // Only show overlays when reference is the active full-atom view
-    if (state.activeView !== 'ref') {
-        state.viewer.render();
-        return;
-    }
-
-    // Gather selected indices from checkboxes
-    const selectedIndices = getSelectedSaveIndices();
-
-    selectedIndices.forEach(idx => {
-        const result = state.generatedResults[idx];
-        if (!result) return;
-        const sdf = _getGenSdf(result);
-        if (!sdf) return;
-        const model = state.viewer.addModel(sdf, 'sdf');
-        state.viewer.setStyle({ model }, _OVERLAY_STYLE);
-        state.selectedOverlayModels.push(model);
-    });
-
     state.viewer.render();
 }
 
@@ -6262,7 +6111,7 @@ function setWorkbenchStage(stage) {
     // The viewer box does not change size across the switch, but the two
     // panes can differ in scrollbar presence; a resize() is cheap insurance.
     if (state.viewer && typeof state.viewer.resize === 'function') {
-        try { state.viewer.resize(); } catch (e) { /* 3Dmol not ready yet */ }
+        try { state.viewer.resize(); } catch (e) { /* viewer not ready yet */ }
     }
 }
 
@@ -6357,7 +6206,7 @@ function selectViewerView(view) {
 /**
  * Switch the viewer pane's body between the 3D complex and the analysis views.
  *
- * Nothing is destroyed on the way out. #viewer3d keeps its 3Dmol (and Mol*)
+ * Nothing is destroyed on the way out. #viewer3d keeps its Mol*
  * context — it is only taken out of flow by .analysis-active — and the Plotly
  * plots are likewise left mounted: every trace these views draw is SVG
  * (scatter, violin, histogram, histogram2dcontour), so a parked plot holds no
@@ -8039,7 +7888,6 @@ function clearInteractions3D() {
     // Reset protein style to remove residue sticks
     if (state.proteinModel) {
         applyProteinStyle();
-        reapplyHoverable();
     }
 
     const btnRef = document.getElementById('btn-int-ref');
@@ -8053,7 +7901,7 @@ function clearInteractions3D() {
 // =========================================================================
 
 // Dark olive pair from --prior-cloud / --prior-center, already converted to
-// 3Dmol integers in VIEWER. These were a lavender/purple literal pair, which
+// viewer integers in VIEWER. These were a lavender/purple literal pair, which
 // put the cloud, the selection marker and Mn in the same violet family on
 // screen in exactly the mode where all three can be visible at once.
 const PRIOR_CLOUD_COLOR = VIEWER.priorCloud;
@@ -8063,7 +7911,7 @@ const PRIOR_CLOUD_RADIUS = 0.35;
 const PRIOR_CENTER_RADIUS = 0.55;
 
 /**
- * Render the prior point cloud in the 3Dmol viewer.
+ * Render the prior point cloud in the viewer.
  * Called after generation results arrive for fragment_growing mode.
  *
  * @param {Object} cloud  – {center, points, n_atoms, has_prior_center}
@@ -8295,9 +8143,9 @@ function _attachPriorPlacementListeners() {
         }
 
         // Convert screen-space delta to world-space delta using the viewer's
-        // model-view-projection setup. 3Dmol.js viewer exposes the rotation
-        // matrix and scale. We use the inverse of the rotation to map screen
-        // movement to world movement.
+        // model-view-projection setup. the viewer's modelToScreen gives the
+        // local screen/world mapping; its pseudoinverse maps screen movement
+        // to world movement.
         const worldDelta = _screenDeltaToWorld(dx, dy, state._priorDrag.startCenter);
 
         // Apply delta to all cloud points
@@ -8374,7 +8222,7 @@ function _attachPriorPlacementListeners() {
         _commitPriorPlacement();
     };
 
-    // Use capture phase to intercept before 3Dmol.js
+    // Use capture phase to intercept before Mol*'s own camera controls
     canvas.addEventListener('mousedown', onMouseDown, true);
     document.addEventListener('mousemove', onMouseMove, true);
     document.addEventListener('mouseup', onMouseUp, true);
@@ -8419,8 +8267,8 @@ function _detachPriorPlacementListeners() {
 /**
  * Convert a screen-space pixel delta (dx, dy) to a world-space delta vector.
  *
- * Uses 3Dmol.js's internal rotation matrix to compute the mapping between
- * screen axes and world axes, accounting for the current zoom level.
+ * Uses the viewer's modelToScreen to compute the mapping between screen
+ * axes and world axes, accounting for the current zoom level.
  */
 function _screenDeltaToWorld(dx, dy, refCenter) {
     // Convert screen-space pixel delta to world-space delta via differential

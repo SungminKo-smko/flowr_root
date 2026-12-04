@@ -238,7 +238,7 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
 
     Previously every "/" and "/static/*" response was sent with
     ``no-store``, forcing the browser to re-download the entire ~16 MB of
-    immutable vendor libraries (plotly, molstar, 3Dmol, RDKit + wasm) on
+    immutable vendor libraries (plotly, molstar, RDKit + wasm) on
     *every* page load and defeating the ``?v=`` cache-busting strategy.
 
     The policy now is:
@@ -288,11 +288,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers["X-XSS-Protection"] = "1; mode=block"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         # Mol* requires 'unsafe-eval' (uses new Function() for WASM/Emscripten
-        # bindings and template interpolation). Only relax CSP for the embed page
-        # and its assets; keep the main app locked down.
-        if request.url.path.startswith(
-            "/static/lib/molstar/"
-        ) or request.url.path.endswith("molstar-embed.html"):
+        # bindings and template interpolation). Relax CSP for its assets
+        # (workers load from there); the main page's policy is the else branch.
+        if request.url.path.startswith("/static/lib/molstar/"):
             csp = (
                 "default-src 'self'; "
                 "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "

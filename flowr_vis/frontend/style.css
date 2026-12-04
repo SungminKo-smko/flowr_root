@@ -86,7 +86,7 @@ dialog {
     --kept-viewer: #166E80;
 
     /* Fragment-growing prior cloud: the region new atoms may grow into, plus
-       the draggable centre point. Read by app.js and converted to 3Dmol
+       the draggable centre point. Read by app.js and converted to viewer
        integers there — these are the only viewer colours that are not atoms.
 
        A dark olive, the one warm family left once the two atom markers have
@@ -3108,7 +3108,7 @@ body {
    overlays anchored over it.
 
    The canvas is taken out of flow (so the analysis pane gets the flex:1
-   slot) but keeps a full-size box, rather than display:none. 3Dmol watches
+   slot) but keeps a full-size box, rather than display:none. Mol* watches
    its container and re-renders when it resizes; collapsed to 0×0 that render
    floods the console with GL_INVALID_FRAMEBUFFER_OPERATION, which this
    avoids. */
@@ -3121,7 +3121,6 @@ body {
 
 .viewer-container.analysis-active>.viewer-overlay,
 .viewer-container.analysis-active>.mol-2d-overlay,
-.viewer-container.analysis-active>.molstar-overlay,
 .viewer-container.analysis-active>.residue-hover-card {
     display: none !important;
 }
@@ -3181,75 +3180,6 @@ body {
     max-width: 320px;
     line-height: var(--leading-prose);
     color: var(--ink-2);
-}
-
-/* ===== MOLSTAR OVERLAY ===== */
-.molstar-overlay {
-    position: absolute;
-    inset: 0;
-    z-index: 20;
-    display: flex;
-    flex-direction: column;
-    border-radius: var(--radius);
-    overflow: hidden;
-    background: var(--ground);
-}
-
-.molstar-overlay-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: var(--space-1-5) var(--space-3);
-    background: var(--ground);
-    border-bottom: 1px solid var(--line);
-    flex-shrink: 0;
-    z-index: 1;
-}
-
-.molstar-overlay-title {
-    font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
-    color: var(--ink);
-    letter-spacing: 0.5px;
-    font-family: var(--font-ui);
-}
-
-.molstar-close-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: transparent;
-    color: var(--ink-2);
-    cursor: pointer;
-    transition: all 0.15s;
-}
-
-.molstar-close-btn:hover {
-    background: var(--ground);
-    color: var(--ink);
-    border-color: var(--ink-3);
-}
-
-.molstar-frame {
-    flex: 1;
-    width: 100%;
-    border: none;
-    background: var(--ground);
-}
-
-.toolbar-btn.molstar-active {
-    color: var(--accent-ink);
-    border-color: var(--accent);
-    background: var(--accent-tint);
-}
-
-.viewer-container.molstar-freeze .viewer-toolbar .toolbar-btn:not(#btn-molstar) {
-    pointer-events: none;
-    opacity: 0.45;
 }
 
 /* ===== RESULTS ===== */

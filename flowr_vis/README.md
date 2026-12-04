@@ -285,8 +285,8 @@ flowr_vis/
 │   ├── index.html
 │   ├── app.js
 │   ├── style.css
-│   ├── molstar-embed.html # Mol* viewer, loaded in an iframe
-│   └── lib/               # Vendored JS libraries (3Dmol, RDKit.js, Mol*, Plotly)
+│   ├── viewer-adapter.js  # ViewerAdapter: app.js verbs -> Mol* (the 3D viewer)
+│   └── lib/               # Vendored JS libraries (Mol*, RDKit.js, Plotly)
 ├── hpc/                   # HPC/SLURM scripts
 │   ├── hpc.env.template   # Configuration template (copy → hpc.env)
 │   ├── run_hpc_frontend.sh
@@ -299,7 +299,7 @@ flowr_vis/
 
 ## Frontend Libraries
 
-- [3Dmol.js 2.4.2](https://3dmol.csb.pitt.edu/) — 3D molecular viewer
+- [Mol* 5.7.0](https://molstar.org/) — 3D molecular viewer (all viewer calls go through `frontend/viewer-adapter.js`)
 - [RDKit.js 2025.03.4](https://github.com/rdkit/rdkit-js) — 2D structure rendering
 - [Plotly.js 2.35.0](https://plotly.com/javascript/) — Chemical/property space charts
 

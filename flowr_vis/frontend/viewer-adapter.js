@@ -1,67 +1,27 @@
 /* ViewerAdapter: the single choke point between app.js and the 3D viewer.
  *
- * Stage 0 of the 3Dmol -> Mol* migration: only the 3Dmol backend exists and
- * every call is a pass-through with 3Dmol's own signatures, so call sites and
- * behaviour are unchanged. Later stages add other backends behind the
- * `?viewer=` URL flag (wins) / localStorage `priism.viewer`.
+ * The viewer is Mol* (5.7.0, vendored under /static/lib/molstar/). app.js
+ * keeps a small synchronous verb set (addModel / setStyle /
+ * zoomTo / addSphere / setClickable ...); this adapter translates it to
+ * Mol* state-tree operations. The Mol* bundle is loaded lazily and every
+ * mutating call is queued behind init, so callers never wait.
  *
  * Usage: const v = ViewerAdapter.create(containerEl, opts);  v.addModel(...)
  */
 (function () {
     'use strict';
 
-    const IMPLEMENTED = ['3dmol', 'molstar'];
-
-    function _requestedBackend() {
-        let want = null;
-        try { want = new URLSearchParams(location.search).get('viewer'); } catch (e) { /* ignore */ }
-        if (!want) {
-            try { want = localStorage.getItem('priism.viewer'); } catch (e) { /* ignore */ }
+    try {
+        const want = new URLSearchParams(location.search).get('viewer');
+        if (want && want.toLowerCase() !== 'molstar') {
+            console.warn('[ViewerAdapter] ?viewer=' + want + ' is ignored: the 3Dmol backend was removed, Mol* is the only viewer.');
         }
-        return want ? String(want).toLowerCase() : 'molstar';
-    }
-
-    function _resolveBackend() {
-        const want = _requestedBackend();
-        if (!IMPLEMENTED.includes(want)) {
-            console.warn('[ViewerAdapter] viewer backend "' + want + '" is not implemented; falling back to Mol*.');
-            return 'molstar';
-        }
-        return want;
-    }
-
-    function _create3Dmol(containerEl, opts) {
-        const raw = $3Dmol.createViewer(containerEl, opts);
-        const own = {
-            backend: '3dmol',
-            raw: raw,
-            // 3Dmol constants / statics exposed so app.js needs no $3Dmol global.
-            SurfaceType: $3Dmol.SurfaceType,
-            setSyncSurface: function (on) { return $3Dmol.setSyncSurface(on); },
-        };
-        // Pass-through for every other member (methods bound to the viewer,
-        // properties such as hoverTimeout read/written on the viewer itself).
-        return new Proxy(own, {
-            get(target, prop) {
-                if (prop in target) return target[prop];
-                const val = raw[prop];
-                return typeof val === 'function' ? val.bind(raw) : val;
-            },
-            set(target, prop, value) {
-                if (prop in target) { target[prop] = value; } else { raw[prop] = value; }
-                return true;
-            },
-            has(target, prop) { return prop in target || prop in raw; },
-        });
-    }
-
+    } catch (e) { /* ignore */ }
 
     /* ======================================================================
-       Mol* backend (stage 1: protein + ligand display, camera, resize).
-       Default backend. ?viewer=3dmol / localStorage priism.viewer=3dmol selects legacy 3Dmol.
-       The Mol* bundle is loaded lazily; every mutating call is queued behind
-       init so the synchronous 3Dmol-shaped API of app.js keeps working.
-       Verbs without a Mol* equivalent are logged no-ops.
+       Mol* backend: protein + ligand display, camera, picking, selection
+       markers, surfaces, MolViewSpec meshes (prior cloud, interaction lines),
+       DOM atom labels and PNG export.
        ====================================================================== */
     const MOLSTAR_BASE = '/static/lib/molstar/';
     let _molstarLibPromise = null;
@@ -74,8 +34,7 @@
                 l.rel = 'stylesheet'; l.href = MOLSTAR_BASE + f;
                 document.head.appendChild(l);
             });
-            // No 1px plugin border (the box must keep exactly the geometry the 3Dmol
-            // canvas has). Mol*'s native viewport button column stays visible.
+            // No 1px plugin border (the box keeps exactly the geometry of its container). Mol*'s native viewport button column stays visible.
             const st = document.createElement('style');
             st.textContent = '#viewer3d .msp-plugin-content{border:0!important}';
             document.head.appendChild(st);
@@ -167,8 +126,8 @@
                 mv = viewer; L = molstar.lib.structure;
                 try {
                     // Mol* auto-resets the camera whenever a newly committed renderable lies
-                    // outside the current view (e.g. selection markers); 3Dmol never moves the
-                    // camera on its own, and the app calls zoomTo explicitly where it wants to.
+                    // outside the current view (e.g. selection markers). The app never wants the camera to
+                    // move on its own and calls zoomTo explicitly where it does.
                     viewer.plugin.canvas3d.setProps({ camera: { manualReset: true } });
                     // Hover/pick one atom, not its whole residue (a ligand is a single residue).
                     viewer.plugin.managers.interactivity.setProps({ granularity: 'element' });
@@ -230,7 +189,7 @@
             await b.commit();
         }
 
-        function _repParams(style, opacityOverride) {
+        function _repParams(style) {
             const out = [];
             const col = function (st) {
                 if (st.color === 'spectrum') return { color: 'sequence-id' };
@@ -238,7 +197,6 @@
                 return { color: 'element-symbol', colorParams: { carbonColor: { name: 'element-symbol', params: {} } } };
             };
             const A = function (v) {
-                if (opacityOverride !== null && opacityOverride !== undefined) return opacityOverride;
                 return v === undefined ? 1 : v;
             };
             if (style.cartoon) {
@@ -266,7 +224,7 @@
         function _planFor(entry) {
             const plan = [];
             entry.styles.forEach(function (item, i) {
-                _repParams(item.style, entry.opacity).forEach(function (spec) {
+                _repParams(item.style).forEach(function (spec) {
                     plan.push({ item: item, i: i, spec: spec });
                 });
             });
@@ -384,7 +342,7 @@
             const f = String(fmt || 'pdb').toLowerCase();
             const entry = {
                 id: nextId++, fmt: f, structRef: null, structure: null, compRefs: [], reps: [], styles: [],
-                shapeSig: null, hidden: false, hiddenApplied: false, opacity: null, removed: false, refs: {},
+                shapeSig: null, hidden: false, hiddenApplied: false, removed: false, refs: {},
                 atoms: _parseAtoms(data, f === 'cif' || f === 'mmcif' ? 'cif' : f),
             };
             const handle = {
@@ -440,16 +398,10 @@
             handle.__molstarEntry.hidden = !visible;
             _scheduleStyle(handle.__molstarEntry);
         }
-        function setModelOpacity(handle, alpha) {
-            if (!handle || !handle.__molstarEntry) return;
-            handle.__molstarEntry.opacity = alpha === null || alpha === undefined ? null : Math.max(0, Math.min(1, alpha));
-            _scheduleStyle(handle.__molstarEntry);
-        }
-
         function zoomTo(sel, ms) {
             const targets = _modelsFor(sel);
             // Defer one microtask so style/visibility calls made earlier in this tick are
-            // flushed first: camera.reset() frames the VISIBLE bounds (3Dmol framed all atoms).
+            // flushed first: camera.reset() frames the VISIBLE bounds, and the app expects the whole complex.
             Promise.resolve().then(function () { enqueue(async function () {
                 if (!mv) return;
                 const dur = ms || 0;
@@ -492,14 +444,12 @@
             } catch (e) { console.warn('[molstar-backend] quiet behaviors', e); }
         }
 
-        // ---- picking: click / hover -> app callbacks (stage 3) ----
-        // Registrations are keyed by model entry ('*' = every model). 3Dmol
-        // re-applies setClickable after each setStyle; here re-registering the
-        // same key simply replaces the callback.
+        // ---- picking: click / hover -> app callbacks ----
+        // Registrations are keyed by model entry ('*' = every model); they survive
+        // restyling, and re-registering the same key simply replaces the callback.
         const clickRegs = new Map();
         const hoverRegs = new Map();
         let lastHover = null;            // {key, reg}
-        let proxy = null;                // the public viewer object (set below)
 
         function _regKeys(sel) {
             if (sel && sel.model) return sel.model.__molstarEntry ? [sel.model.__molstarEntry] : [];
@@ -512,7 +462,7 @@
             return map.has(entry) ? map.get(entry) : (map.has('*') ? map.get('*') : null);
         }
 
-        // Loci -> {entry, atom} where `atom` mimics a 3Dmol atom object.
+        // Loci -> {entry, atom} where `atom` carries index/serial/elem/resn/resi/chain/x/y/z.
         // Sticks/bonds are hit as Bond loci: resolve to the bond end nearer the pointer.
         function _bondLocation(loci, page) {
             const SE = L.StructureElement;
@@ -569,7 +519,7 @@
                     const cb = _regFor(clickRegs, hit.entry);
                     if (!cb) return;
                     const m = e.modifiers || {};
-                    cb(hit.atom, proxy, {
+                    cb(hit.atom, own, {
                         shiftKey: !!m.shift, ctrlKey: !!m.control, altKey: !!m.alt, metaKey: !!m.meta,
                         button: e.button, clientX: e.page ? e.page[0] : undefined, clientY: e.page ? e.page[1] : undefined,
                     }, containerEl);
@@ -581,11 +531,11 @@
                     const reg = hit ? _regFor(hoverRegs, hit.entry) : null;
                     if (lastHover && (!reg || lastHover.reg !== reg)) {
                         const prev = lastHover; lastHover = null;
-                        if (prev.reg.off) prev.reg.off(null, proxy);
+                        if (prev.reg.off) prev.reg.off(null, own);
                     }
                     if (!hit || !reg) return;
                     lastHover = { reg: reg };
-                    if (reg.on) reg.on(hit.atom, proxy, e, containerEl);
+                    if (reg.on) reg.on(hit.atom, own, e, containerEl);
                 } catch (err) { console.warn('[molstar-backend] hover', err); }
             });
         }
@@ -610,7 +560,7 @@
                 z: _pv[2],
             };
         }
-        // 3Dmol returns page coordinates (client + scroll - documentElement client offset).
+        // Page coordinates (client + scroll - documentElement client offset).
         function modelToScreen(c) {
             const one = function (a) {
                 const p = _projectClient(a.x, a.y, a.z);
@@ -645,7 +595,7 @@
         // non-pickable uniform-size spacefill representation. A group is rebuilt
         // (new data node first, then old one deleted) once per JS tick when its
         // membership changes. Only spheres flagged `selectionMarker` are drawn;
-        // others (prior cloud, stage 5) stay no-ops.
+        // others (prior cloud) go through the MolViewSpec mesh path below.
         const markerGroups = new Map();
         const dirtyGroups = new Set();
         let markerFlushScheduled = false;
@@ -961,7 +911,6 @@
             getRefs: function (handle) { return handle && handle.__molstarEntry ? handle.__molstarEntry.refs : null; },
             get molstar() { return mv; },
             SurfaceType: { VDW: 1, MS: 2, SAS: 3, SES: 4 },
-            setSyncSurface: function () { notYet('setSyncSurface'); },
             addModel: addModel,
             removeModel: removeModel,
             setStyle: _styleVerb(true),
@@ -970,11 +919,6 @@
             render: function () { if (mv) { try { mv.plugin.canvas3d.requestDraw(); } catch (e) { /* ignore */ } } },
             resize: _fit,
             setModelVisible: setModelVisible,
-            setModelOpacity: setModelOpacity,
-            batch: function (fn) { return fn(); }, // calls in one tick are coalesced already
-            clear: function () { Array.from(models.keys()).forEach(removeModel); },
-            removeAllModels: function () { Array.from(models.keys()).forEach(removeModel); },
-            // Harmless-value stubs (stage 1 does not draw these).
             selectedAtoms: selectedAtoms,
             modelToScreen: modelToScreen,
             setClickable: function (sel, on, cb) { _setReg(clickRegs, sel, on !== false, cb); },
@@ -985,28 +929,10 @@
             addLabel: addLabel, removeLabel: removeLabel,
             addSurface: addSurface, removeAllSurfaces: removeAllSurfaces, addCylinder: addCylinder,
         };
-        const stubs = {};
-        proxy = new Proxy(own, {
-            get(target, prop) {
-                if (prop in target) return target[prop];
-                if (typeof prop === 'symbol' || prop === 'then') return undefined;
-                if (prop in stubs) return stubs[prop];
-                if (/^(add|remove|set|enable|show|hide|get|center|rotate|translate|pngURI|spin|clear|vibrate|animate)/.test(prop)) {
-                    stubs[prop] = function () { notYet(prop); return /^add/.test(prop) ? { _molstarNoop: true } : null; };
-                    return stubs[prop];
-                }
-                return undefined;
-            },
-            set(target, prop, value) { target[prop] = value; return true; },
-            has(target, prop) { return prop in target; },
-        });
-        return proxy;
+        return own;
     }
 
     window.ViewerAdapter = {
-        create: function (containerEl, opts) {
-            if (_resolveBackend() === 'molstar') return _createMolstar(containerEl, opts);
-            return _create3Dmol(containerEl, opts);
-        },
+        create: function (containerEl, opts) { return _createMolstar(containerEl, opts); },
     };
 })();

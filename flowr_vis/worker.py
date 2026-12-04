@@ -1298,7 +1298,7 @@ def _compute_prior_cloud(  # NOSONAR
     The cloud approximates the starting positions of the variable atoms that
     the flow-matching process will transform into the generated fragment.
     Coordinates are in the *original* PDB / SDF frame so they can be rendered
-    directly in the 3Dmol viewer alongside the uploaded structures.
+    directly in the 3D viewer alongside the uploaded structures.
 
     Supports:
     - Isotropic (default) and anisotropic (mode-specific) sampling
@@ -2803,7 +2803,7 @@ def _run_flowr_generation_mol(  # NOSONAR
     # centres molecules at origin).  Generated coordinates therefore
     # come out near (0,0,0).  We translate them back to the reference
     # ligand's original COM so they overlap with the uploaded structure
-    # in the 3Dmol viewer.
+    # in the 3D viewer.
     # The COM must match how GeometricInterpolant computed it:
     #   - remove_hs=True  → COM over heavy atoms only
     #   - remove_hs=False → COM over all atoms
