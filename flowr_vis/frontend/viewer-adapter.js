@@ -171,6 +171,10 @@
             }).then(function (viewer) {
                 mv = viewer; L = molstar.lib.structure;
                 try {
+                    // Mol* auto-resets the camera whenever a newly committed renderable lies
+                    // outside the current view (e.g. selection markers); 3Dmol never moves the
+                    // camera on its own, and the app calls zoomTo explicitly where it wants to.
+                    viewer.plugin.canvas3d.setProps({ camera: { manualReset: true } });
                     viewer.plugin.canvas3d.setProps({ renderer: {
                         backgroundColor: _toInt(bg),
                         highlightColor: _toInt(_cssColor('--selected-viewer', '#9B4DD8')),
@@ -178,7 +182,8 @@
                     } });
                 } catch (e) { console.debug('[molstar-backend] renderer props', e); }
                 _fit();
-                return viewer;
+                _initPicking(viewer);
+                return _quietBehaviors(viewer).then(function () { return viewer; });
             });
         });
         ready.catch(function (e) { console.error('[molstar-backend] init failed', e); });
@@ -476,6 +481,308 @@
             });
         }
 
+        // Mol*'s own click behaviours (toggle-select the residue, focus it, centre the
+        // camera on it) and hover tooltip would fight the app's selection UI: the app
+        // owns selection state (state.fixedAtoms) and only wants pick callbacks. Strip the
+        // click bindings of those behaviours (hover highlight stays) and the label tooltip.
+        async function _quietBehaviors(viewer) {
+            try {
+                const pl = viewer.plugin;
+                const ids = ['representation-select-loci', 'representation-focus-loci', 'camera-focus-loci'];
+                const b = pl.state.behaviors.build();
+                let n = 0;
+                pl.state.behaviors.cells.forEach(function (cell, ref) {
+                    const id = String(cell.transform.transformer.id);
+                    if (!ids.some(function (x) { return id.endsWith(x); })) return;
+                    b.to(ref).update(function (old) {
+                        if (old && old.bindings) {
+                            Object.keys(old.bindings).forEach(function (k) { old.bindings[k] = { triggers: [], action: '', description: '' }; });
+                        }
+                    });
+                    n++;
+                });
+                if (n) await b.commit();
+                const lm = pl.managers.lociLabels;
+                if (lm && typeof lm.clearProviders === 'function') lm.clearProviders();
+                else if (lm && Array.isArray(lm.providers)) lm.providers.length = 0;
+            } catch (e) { console.warn('[molstar-backend] quiet behaviors', e); }
+        }
+
+        // ---- picking: click / hover -> app callbacks (stage 3) ----
+        // Registrations are keyed by model entry ('*' = every model). 3Dmol
+        // re-applies setClickable after each setStyle; here re-registering the
+        // same key simply replaces the callback.
+        const clickRegs = new Map();
+        const hoverRegs = new Map();
+        let lastHover = null;            // {key, reg}
+        let proxy = null;                // the public viewer object (set below)
+
+        function _regKeys(sel) {
+            if (sel && sel.model) return sel.model.__molstarEntry ? [sel.model.__molstarEntry] : [];
+            return ['*'];
+        }
+        function _setReg(map, sel, on, val) {
+            _regKeys(sel).forEach(function (k) { if (on) map.set(k, val); else map.delete(k); });
+        }
+        function _regFor(map, entry) {
+            return map.has(entry) ? map.get(entry) : (map.has('*') ? map.get('*') : null);
+        }
+
+        // Loci -> {entry, atom} where `atom` mimics a 3Dmol atom object.
+        // Sticks/bonds are hit as Bond loci: resolve to the bond end nearer the pointer.
+        function _bondLocation(loci, page) {
+            const SE = L.StructureElement;
+            const bd = loci.bonds && loci.bonds[0];
+            if (!bd) return null;
+            const la = SE.Location.create(loci.structure, bd.aUnit, bd.aUnit.elements[bd.aIndex]);
+            const lb = SE.Location.create(loci.structure, bd.bUnit, bd.bUnit.elements[bd.bIndex]);
+            if (!page) return la;
+            const SP = L.StructureProperties;
+            const cv = _canvasEl(), r = cv && cv.getBoundingClientRect();
+            if (!r) return la;
+            const d = function (l) {
+                const p = _projectClient(SP.atom.x(l), SP.atom.y(l), SP.atom.z(l));
+                return p ? Math.hypot(p.x - (page[0] - window.scrollX), p.y - (page[1] - window.scrollY)) : Infinity;
+            };
+            return d(la) <= d(lb) ? la : lb;
+        }
+        function _atomFromLoci(loci, page) {
+            const SE = L.StructureElement;
+            if (!loci) return null;
+            let loc = null;
+            if (loci.kind === 'bond-loci') loc = _bondLocation(loci, page);
+            else if (SE.Loci.is(loci) && !SE.Loci.isEmpty(loci)) loc = SE.Loci.getFirstLocation(loci);
+            if (!loc) return null;
+            const st = loc.structure, root = st.root || st;
+            let entry = null;
+            models.forEach(function (e) { if (!entry && e.structure && (e.structure === root || e.structure === st)) entry = e; });
+            if (!entry || entry.removed) return null;
+            const SP = L.StructureProperties;
+            const si = SP.atom.sourceIndex(loc);
+            const parsed = entry.atoms[si];
+            return {
+                entry: entry,
+                atom: {
+                    index: si,
+                    serial: parsed ? parsed.serial : SP.atom.id(loc),
+                    elem: SP.atom.type_symbol(loc),
+                    atom: SP.atom.auth_atom_id(loc),
+                    resn: SP.atom.auth_comp_id(loc),
+                    resi: SP.residue.auth_seq_id(loc),
+                    chain: SP.chain.auth_asym_id(loc),
+                    x: SP.atom.x(loc), y: SP.atom.y(loc), z: SP.atom.z(loc),
+                },
+            };
+        }
+
+        function _initPicking(viewer) {
+            const ib = viewer.plugin.behaviors.interaction;
+            ib.click.subscribe(function (e) {
+                try {
+                    if (!clickRegs.size || !e.current) return;
+                    const hit = _atomFromLoci(e.current.loci, e.page);
+                    if (!hit) return;
+                    const cb = _regFor(clickRegs, hit.entry);
+                    if (!cb) return;
+                    const m = e.modifiers || {};
+                    cb(hit.atom, proxy, {
+                        shiftKey: !!m.shift, ctrlKey: !!m.control, altKey: !!m.alt, metaKey: !!m.meta,
+                        button: e.button, clientX: e.page ? e.page[0] : undefined, clientY: e.page ? e.page[1] : undefined,
+                    }, containerEl);
+                } catch (err) { console.warn('[molstar-backend] click', err); }
+            });
+            ib.hover.subscribe(function (e) {
+                try {
+                    const hit = e.current ? _atomFromLoci(e.current.loci, e.page) : null;
+                    const reg = hit ? _regFor(hoverRegs, hit.entry) : null;
+                    if (lastHover && (!reg || lastHover.reg !== reg)) {
+                        const prev = lastHover; lastHover = null;
+                        if (prev.reg.off) prev.reg.off(null, proxy);
+                    }
+                    if (!hit || !reg) return;
+                    lastHover = { reg: reg };
+                    if (reg.on) reg.on(hit.atom, proxy, e, containerEl);
+                } catch (err) { console.warn('[molstar-backend] hover', err); }
+            });
+        }
+
+        // ---- projection ----
+        function _canvasEl() {
+            return host.querySelector('.msp-viewport canvas') || host.querySelector('canvas');
+        }
+        const _pv = new Float32Array(4);
+        // CSS client coordinates of a world point, or null.
+        function _projectClient(x, y, z) {
+            if (!mv) return null;
+            const cv = _canvasEl();
+            if (!cv || !cv.width || !cv.height) return null;
+            const cam = mv.plugin.canvas3d.camera;
+            cam.project(_pv, [x, y, z]);
+            if (!isFinite(_pv[0]) || !isFinite(_pv[1])) return null;
+            const r = cv.getBoundingClientRect();
+            return {
+                x: _pv[0] * r.width / cv.width + r.left,
+                y: (cv.height - _pv[1]) * r.height / cv.height + r.top,
+                z: _pv[2],
+            };
+        }
+        // 3Dmol returns page coordinates (client + scroll - documentElement client offset).
+        function modelToScreen(c) {
+            const one = function (a) {
+                const p = _projectClient(a.x, a.y, a.z);
+                if (!p) return { x: 0, y: 0, z: 0 };
+                const de = document.documentElement;
+                return { x: p.x + window.scrollX - de.clientLeft, y: p.y + window.scrollY - de.clientTop, z: p.z };
+            };
+            return Array.isArray(c) ? c.map(one) : one(c);
+        }
+
+        function selectedAtoms(sel) {
+            const out = [];
+            const arr = function (v) { return v === undefined ? null : new Set([].concat(v)); };
+            const serial = arr(sel && sel.serial), resi = arr(sel && sel.resi && [].concat(sel.resi).map(Number)),
+                elem = arr(sel && sel.elem), chain = arr(sel && sel.chain), resn = arr(sel && sel.resn);
+            _modelsFor(sel).forEach(function (e) {
+                e.atoms.forEach(function (a) {
+                    if (serial && !serial.has(a.serial)) return;
+                    if (resi && !resi.has(Number(a.resi))) return;
+                    if (elem && !elem.has(a.elem)) return;
+                    if (chain && !chain.has(a.chain)) return;
+                    if (resn && !resn.has(a.resn)) return;
+                    out.push(a);
+                });
+            });
+            return out;
+        }
+
+        // ---- selection markers: spheres (real geometry) ----
+        // Mol* 5.7 does not export MeshBuilder, so spheres with equal
+        // (radius, colour, opacity) share ONE synthetic PDB structure drawn as a
+        // non-pickable uniform-size spacefill representation. A group is rebuilt
+        // (new data node first, then old one deleted) once per JS tick when its
+        // membership changes. Only spheres flagged `selectionMarker` are drawn;
+        // others (prior cloud, stage 5) stay no-ops.
+        const markerGroups = new Map();
+        const dirtyGroups = new Set();
+        let markerFlushScheduled = false;
+        let nextMarkerId = 1;
+
+        function _markerPdb(items) {
+            const lines = [];
+            let i = 0;
+            items.forEach(function (it) {
+                i++;
+                const x = it.spec.center.x.toFixed(3).padStart(8), y = it.spec.center.y.toFixed(3).padStart(8),
+                    z = it.spec.center.z.toFixed(3).padStart(8);
+                lines.push('HETATM' + String(i % 100000).padStart(5) + '  C   MRK A' + String(i % 10000).padStart(4) +
+                    '    ' + x + y + z + '  1.00  0.00           C  ');
+            });
+            lines.push('END');
+            return lines.join('\n');
+        }
+
+        async function _rebuildMarkerGroup(g) {
+            const plugin = mv.plugin, b = plugin.builders;
+            const oldRef = g.ref; g.ref = null;
+            if (g.items.size) {
+                const raw = await b.data.rawData({ data: _markerPdb(g.items), label: 'priism-marker' });
+                const traj = await b.structure.parseTrajectory(raw, 'pdb');
+                const model = await b.structure.createModel(traj);
+                const struct = await b.structure.createStructure(model);
+                const alpha = g.wire ? Math.min(g.opacity, 0.35) : g.opacity;
+                const rep = await b.structure.representation.addRepresentation(struct, {
+                    type: 'spacefill', typeParams: { alpha: alpha, ignoreHydrogens: false },
+                    color: 'uniform', colorParams: { value: g.color },
+                    size: 'uniform', sizeParams: { value: g.radius },
+                });
+                g.ref = raw.ref;
+                try {
+                    const cell = plugin.state.data.cells.get(rep.ref);
+                    cell.obj.data.repr.setState({ pickable: false });
+                } catch (e) { console.debug('[molstar-backend] marker pickable', e); }
+            } else {
+                markerGroups.delete(g.key);
+            }
+            if (oldRef) {
+                const bd = plugin.state.data.build(); bd.delete(oldRef);
+                await bd.commit();
+            }
+        }
+
+        function _scheduleMarkers(g) {
+            dirtyGroups.add(g);
+            if (markerFlushScheduled) return;
+            markerFlushScheduled = true;
+            Promise.resolve().then(function () {
+                markerFlushScheduled = false;
+                const list = Array.from(dirtyGroups); dirtyGroups.clear();
+                enqueue(async function () { for (const g of list) await _rebuildMarkerGroup(g); });
+            });
+        }
+
+        function addSphere(spec) {
+            if (!spec || !spec.selectionMarker || !spec.center) { notYet('addSphere (non-marker)'); return { _molstarNoop: true }; }
+            const color = _toInt(spec.color === undefined ? 0xffffff : spec.color);
+            const opacity = spec.opacity === undefined ? 1 : spec.opacity;
+            const wire = !!spec.wireframe;
+            const key = [spec.radius, color, opacity, wire].join('|');
+            let g = markerGroups.get(key);
+            if (!g) {
+                g = { key: key, radius: spec.radius, color: color, opacity: opacity, wire: wire, items: new Set(), ref: null };
+                markerGroups.set(key, g);
+            }
+            const item = { _molstarMarker: true, id: nextMarkerId++, spec: spec, group: g };
+            g.items.add(item);
+            _scheduleMarkers(g);
+            return item;
+        }
+        function removeShape(h) {
+            if (!h || !h._molstarMarker || !h.group) return;
+            if (h.group.items.delete(h)) _scheduleMarkers(h.group);
+        }
+
+        // ---- atom labels: DOM overlay projected through modelToScreen ----
+        // (Mol* has no exported Text geometry builder in 5.7.)
+        const labelLayer = document.createElement('div');
+        labelLayer.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:2;';
+        containerEl.appendChild(labelLayer);
+        const labels = new Set();
+        let labelRaf = 0;
+        function _placeLabels() {
+            labelRaf = 0;
+            if (!labels.size) return;
+            const cr = containerEl.getBoundingClientRect();
+            labels.forEach(function (l) {
+                const p = _projectClient(l.pos.x, l.pos.y, l.pos.z);
+                if (!p) { l.el.style.display = 'none'; return; }
+                l.el.style.display = '';
+                l.el.style.transform = 'translate(' + (p.x - cr.left).toFixed(1) + 'px,' + (p.y - cr.top).toFixed(1) + 'px) translate(-50%,-50%)';
+            });
+        }
+        function _scheduleLabels() { if (!labelRaf) labelRaf = requestAnimationFrame(_placeLabels); }
+        ready.then(function (viewer) {
+            viewer.plugin.canvas3d.didDraw.subscribe(_scheduleLabels);
+        });
+        function addLabel(text, spec) {
+            spec = spec || {};
+            if (!spec.position) return { _molstarNoop: true };
+            const el = document.createElement('div');
+            el.textContent = text;
+            const fc = spec.fontColor === undefined ? '#333' : (typeof spec.fontColor === 'number' ? '#' + spec.fontColor.toString(16).padStart(6, '0') : spec.fontColor);
+            el.style.cssText = 'position:absolute;left:0;top:0;white-space:nowrap;font:' + (spec.fontSize || 13) +
+                'px/1 sans-serif;color:' + fc + ';text-shadow:0 0 2px #fff,0 0 2px #fff;display:none;';
+            labelLayer.appendChild(el);
+            const l = { _molstarLabel: true, el: el, pos: { x: spec.position.x, y: spec.position.y, z: spec.position.z } };
+            labels.add(l);
+            _scheduleLabels();
+            return l;
+        }
+        function removeLabel(l) {
+            if (!l || !l._molstarLabel) return;
+            labels.delete(l);
+            if (l.el.parentNode) l.el.parentNode.removeChild(l.el);
+        }
+
         const own = {
             backend: 'molstar',
             ready: ready,
@@ -498,12 +805,18 @@
             clear: function () { Array.from(models.keys()).forEach(removeModel); },
             removeAllModels: function () { Array.from(models.keys()).forEach(removeModel); },
             // Harmless-value stubs (stage 1 does not draw these).
-            selectedAtoms: function () { notYet('selectedAtoms'); return []; },
-            modelToScreen: function () { notYet('modelToScreen'); return { x: 0, y: 0, z: 0 }; },
+            selectedAtoms: selectedAtoms,
+            modelToScreen: modelToScreen,
+            setClickable: function (sel, on, cb) { _setReg(clickRegs, sel, on !== false, cb); },
+            setHoverable: function (sel, on, onHover, onUnhover) {
+                _setReg(hoverRegs, sel, on !== false, { on: onHover, off: onUnhover });
+            },
+            addSphere: addSphere, removeShape: removeShape,
+            addLabel: addLabel, removeLabel: removeLabel,
             addSurface: function () { notYet('addSurface'); return Promise.resolve(0); },
         };
         const stubs = {};
-        return new Proxy(own, {
+        proxy = new Proxy(own, {
             get(target, prop) {
                 if (prop in target) return target[prop];
                 if (typeof prop === 'symbol' || prop === 'then') return undefined;
@@ -517,6 +830,7 @@
             set(target, prop, value) { target[prop] = value; return true; },
             has(target, prop) { return prop in target; },
         });
+        return proxy;
     }
 
     window.ViewerAdapter = {

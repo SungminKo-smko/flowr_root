@@ -2418,6 +2418,7 @@ function _addDualSphere(viewer, pos, color) {
         radius: SELECTION_SPHERE.inner.radius,
         color: color,
         opacity: SELECTION_SPHERE.inner.opacity,
+        selectionMarker: true,  // ignored by 3Dmol; opts the sphere in to the Mol* backend
     });
     const outer = viewer.addSphere({
         center: pos,
@@ -2426,6 +2427,7 @@ function _addDualSphere(viewer, pos, color) {
         opacity: SELECTION_SPHERE.outer.opacity,
         wireframe: SELECTION_SPHERE.outer.wireframe,
         linewidth: SELECTION_SPHERE.outer.linewidth,
+        selectionMarker: true,
     });
     return { inner, outer };
 }
