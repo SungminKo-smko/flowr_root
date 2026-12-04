@@ -97,6 +97,72 @@ class CheckpointMetaTest(unittest.TestCase):
             server._read_checkpoint_meta = orig
         self.assertEqual(calls, [])
 
+    def test_hostile_pickle_not_executed(self):
+        marker = self.root / "pwned.marker"
+
+        class Evil:
+            def __reduce__(self):
+                return (open, (str(marker), "w"))
+
+        p = self.root / "sbdd" / "evil.ckpt"
+        # zip format with a malicious pickle inside (what torch.load would unpickle)
+        torch.save({"global_step": 1, "hyper_parameters": {"x": Evil()}}, p)
+        # sanity: the payload really does fire under an unrestricted load
+        torch.load(str(p), weights_only=False)
+        self.assertTrue(marker.exists(), "test payload is inert")
+        marker.unlink()
+        by = {e["name"]: e for e in self._list()["base"]}
+        self.assertIsNone(by["evil"]["meta"])
+        self.assertFalse(marker.exists(), "hostile pickle executed code")
+
+    def test_cache_evicts_stale_entry_for_same_path(self):
+        good = self.root / "sbdd" / "good.ckpt"
+        self._list()
+        n_before = len([k for k in server._CKPT_META_CACHE if k[0] == str(good.resolve())])
+        self.assertEqual(n_before, 1)
+        torch.save({"global_step": 9, "hyper_parameters": {"d_inv": 8}, "pad": torch.zeros(64)}, good)
+        by = {e["name"]: e for e in self._list()["base"]}
+        self.assertEqual(by["good"]["meta"]["global_step"], 9)
+        keys = [k for k in server._CKPT_META_CACHE if k[0] == str(good.resolve())]
+        self.assertEqual(len(keys), 1)
+
+    def test_cache_is_capped(self):
+        old_max = server._CKPT_META_CACHE_MAX
+        server._CKPT_META_CACHE_MAX = 2
+        try:
+            for i in range(4):
+                torch.save({"global_step": i, "hyper_parameters": {}}, self.root / "sbdd" / f"c{i}.ckpt")
+            self._list()
+        finally:
+            server._CKPT_META_CACHE_MAX = old_max
+        self.assertLessEqual(len(server._CKPT_META_CACHE), 2)
+
+    def test_slow_file_does_not_block_other_files(self):
+        import threading
+
+        good = self.root / "sbdd" / "good.ckpt"
+        gate = threading.Event()
+        started = threading.Event()
+        orig = server._read_checkpoint_meta
+
+        def slow(p):
+            if Path(p).name == "bad.ckpt":
+                started.set()
+                gate.wait(5)
+            return orig(p)
+
+        server._read_checkpoint_meta = slow
+        t = threading.Thread(target=server._checkpoint_entry, args=(self.root / "sbdd" / "bad.ckpt",))
+        try:
+            t.start()
+            self.assertTrue(started.wait(5))
+            entry = server._checkpoint_entry(good)  # must not wait for bad.ckpt
+            self.assertIsNotNone(entry["meta"])
+        finally:
+            gate.set()
+            t.join(5)
+            server._read_checkpoint_meta = orig
+
     def test_affinity_fallback_from_state_dict(self):
         p = self.root / "sbdd" / "nohp.ckpt"
         torch.save(

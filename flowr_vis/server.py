@@ -1848,7 +1848,12 @@ async def index():
 # fallback). Residual risk: torch's own parser/unpickler bugs on a hostile file.
 # mmap=True keeps the multi-GB tensor storage off the heap.
 _CKPT_META_CACHE: Dict[tuple, Optional[Dict[str, Any]]] = {}
+_CKPT_META_CACHE_MAX = 256
+# _CKPT_META_LOCK guards only the cache/lock dicts (never held across torch.load);
+# a per-resolved-path lock serialises concurrent reads of the SAME file so they
+# do not stampede, while different files load in parallel.
 _CKPT_META_LOCK = threading.Lock()
+_CKPT_PATH_LOCKS: Dict[str, threading.Lock] = {}
 _CKPT_AFFINITY_HEADS = ("pic50_head", "pkd_head", "pki_head", "pec50_head")
 
 
@@ -1919,13 +1924,31 @@ def _checkpoint_entry(f: Path) -> Dict[str, Any]:
     if not inside:
         entry["meta"] = None
         return entry
-    key = (str(resolved), st.st_mtime, st.st_size)
-    # The lock is held across the read so concurrent requests do not stampede
-    # on the same file; the second waiter finds the cache filled.
+    path_key = str(resolved)
+    key = (path_key, st.st_mtime, st.st_size)
     with _CKPT_META_LOCK:
-        if key not in _CKPT_META_CACHE:
-            _CKPT_META_CACHE[key] = _read_checkpoint_meta(resolved)
-        entry["meta"] = _CKPT_META_CACHE[key]
+        if key in _CKPT_META_CACHE:
+            entry["meta"] = _CKPT_META_CACHE[key]
+            return entry
+        path_lock = _CKPT_PATH_LOCKS.setdefault(path_key, threading.Lock())
+    with path_lock:
+        with _CKPT_META_LOCK:
+            if key in _CKPT_META_CACHE:  # filled while we waited
+                entry["meta"] = _CKPT_META_CACHE[key]
+                return entry
+        meta = _read_checkpoint_meta(resolved)  # slow; no global lock held
+        with _CKPT_META_LOCK:
+            # A changed file (new mtime/size) supersedes its older entries.
+            for old in [k for k in _CKPT_META_CACHE if k[0] == path_key]:
+                del _CKPT_META_CACHE[old]
+            _CKPT_META_CACHE[key] = meta
+            while len(_CKPT_META_CACHE) > _CKPT_META_CACHE_MAX:
+                _CKPT_META_CACHE.pop(next(iter(_CKPT_META_CACHE)))  # oldest first
+            live = {k[0] for k in _CKPT_META_CACHE}
+            for pk in [pk for pk in _CKPT_PATH_LOCKS if pk not in live and pk != path_key]:
+                if not _CKPT_PATH_LOCKS[pk].locked():
+                    del _CKPT_PATH_LOCKS[pk]
+    entry["meta"] = meta
     return entry
 
 

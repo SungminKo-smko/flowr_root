@@ -465,18 +465,74 @@ function onWorkflowSelect(wf) {
     _updateCkptDirText();
 }
 
+// Monotonic id: only the newest request may touch _ckptData / the selection.
+let _ckptReqId = 0;
+// 'loading' | 'error' | 'ok' -- drives the table placeholder row and Launch gating.
+let _ckptStatus = 'ok';
+let _ckptStatusMsg = '';
+
+function _validCkptData(d) {
+    return !!d && typeof d === 'object' && Array.isArray(d.base) && Array.isArray(d.project)
+        && d.project.every(p => p && Array.isArray(p.checkpoints));
+}
+
+function _resetCkptSelection() {
+    _selectedCkptPath = null;
+    ['base-ckpt-select', 'project-ckpt-select'].forEach(id => {
+        const sel = document.getElementById(id);
+        if (sel) { sel.textContent = ''; sel.disabled = true; }
+    });
+    const btn = document.getElementById('launch-btn');
+    if (btn) btn.disabled = true;
+}
+
 async function _fetchCheckpoints(workflow) {
+    const reqId = ++_ckptReqId;
+    // Drop the previous workflow's data and selection right away so a stale
+    // path can never be launched against the new workflow.
+    _ckptData = { base: [], project: [] };
+    _ckptStatus = 'loading';
+    _ckptStatusMsg = 'Loading checkpoints…';
+    _resetCkptSelection();
+    const activeType = () => document.querySelector('input[name="ckpt-type"]:checked')?.value || 'base';
+    _renderCkptTable(activeType());
+    _syncCkptSelectionUI();
+
+    let data = null, errMsg = '';
     try {
-        const resp = await authFetch(`${API_BASE}/checkpoints?workflow=${workflow}`);
-        _ckptData = await resp.json();
+        const resp = await authFetch(`${API_BASE}/checkpoints?workflow=${encodeURIComponent(workflow)}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        data = await resp.json();
+        if (!_validCkptData(data)) throw new Error('unexpected response shape');
     } catch (e) {
         console.error('Failed to fetch checkpoints', e);
-        _ckptData = { base: [], project: [] };
+        data = null;
+        errMsg = (e && e.message) || 'request failed';
     }
-    populateBaseSelect();
-    populateProjectSelect();
-    _updateCkptDirText();
-    onCkptTypeChange(document.querySelector('input[name="ckpt-type"]:checked')?.value || 'base');
+    if (reqId !== _ckptReqId) return; // superseded by a newer request
+
+    try {
+        if (data) {
+            _ckptData = data;
+            _ckptStatus = 'ok';
+            _ckptStatusMsg = '';
+        } else {
+            _ckptData = { base: [], project: [] };
+            _ckptStatus = 'error';
+            _ckptStatusMsg = `Could not load checkpoints (${errMsg})`;
+        }
+        populateBaseSelect();
+        populateProjectSelect();
+        _updateCkptDirText();
+        onCkptTypeChange(activeType());
+    } catch (e) {
+        console.error('Failed to render checkpoints', e);
+        _ckptStatus = 'error';
+        _ckptStatusMsg = 'Could not display checkpoints';
+        _resetCkptSelection();
+        _renderCkptTable(activeType());
+        _syncCkptSelectionUI();
+    }
 }
 
 async function initLandingPage() {
@@ -519,7 +575,7 @@ function populateBaseSelect() {
     const sel = document.getElementById('base-ckpt-select');
     sel.innerHTML = '';
 
-    if (_ckptData.base.length === 0) {
+    if (!_ckptData.base.length) {
         sel.innerHTML = '<option value="">No base checkpoints found</option>';
         sel.disabled = true;
         return;
@@ -544,7 +600,7 @@ function populateProjectSelect() {
     const sel = document.getElementById('project-ckpt-select');
     sel.innerHTML = '';
 
-    if (_ckptData.project.length === 0) {
+    if (!_ckptData.project.length) {
         sel.innerHTML = '<option value="">No project checkpoints found</option>';
         sel.disabled = true;
         return;
@@ -594,7 +650,7 @@ function onCkptSelectChange() {
 
     _selectedCkptPath = sel.value || null;
     const btn = document.getElementById('launch-btn');
-    btn.disabled = !_selectedCkptPath;
+    btn.disabled = !_selectedCkptPath || _ckptStatus !== 'ok';
     _syncCkptSelectionUI();
 }
 
@@ -651,10 +707,12 @@ function _renderCkptTable(type) {
     } else {
         (_ckptData.project || []).forEach(p => (p.checkpoints || []).forEach(c => rows.push({ ckpt: c, project: p.project_id })));
     }
-    if (!rows.length) {
+    if (_ckptStatus !== 'ok' || !rows.length) {
         const tr = document.createElement('tr');
-        tr.className = 'ckpt-empty';
-        const td = _ckptCell(type === 'base' ? 'No base checkpoints found' : 'No project checkpoints found');
+        tr.className = 'ckpt-empty' + (_ckptStatus === 'error' ? ' ckpt-error' : '');
+        if (_ckptStatus === 'error') tr.setAttribute('role', 'alert');
+        const td = _ckptCell(_ckptStatus !== 'ok' ? _ckptStatusMsg
+            : (type === 'base' ? 'No base checkpoints found' : 'No project checkpoints found'));
         td.colSpan = 7;
         tr.appendChild(td);
         body.appendChild(tr);
@@ -783,7 +841,10 @@ function _syncCkptSelectionUI() {
 }
 
 async function launchApp() {
-    if (!_selectedCkptPath) return;
+    if (!_selectedCkptPath || _ckptStatus !== 'ok') return;
+    // Snapshot so a workflow switch mid-request cannot mix path and workflow.
+    const ckptPath = _selectedCkptPath;
+    const workflow = _selectedWorkflow;
 
     const btn = document.getElementById('launch-btn');
     const status = document.getElementById('landing-status');
@@ -800,12 +861,12 @@ async function launchApp() {
         const resp = await authFetch(`${API_BASE}/register-checkpoint`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ckpt_path: _selectedCkptPath, workflow_type: _selectedWorkflow }),
+            body: JSON.stringify({ ckpt_path: ckptPath, workflow_type: workflow }),
         });
         await resp.json();
 
-        state.workflowType = _selectedWorkflow;
-        _initialCkptPath = _selectedCkptPath;
+        state.workflowType = workflow;
+        _initialCkptPath = ckptPath;
 
         status.className = 'landing-status status-success';
         status.textContent = 'Checkpoint registered. Entering app…';
@@ -1095,7 +1156,7 @@ function returnToLanding() { // NOSONAR
     if (status) { status.classList.add('hidden'); status.textContent = ''; }
     const launchBtn = document.getElementById('launch-btn');
     if (launchBtn) {
-        launchBtn.disabled = !_selectedCkptPath;
+        launchBtn.disabled = !_selectedCkptPath || _ckptStatus !== 'ok';
         launchBtn.innerHTML = 'Launch';
     }
 }
@@ -4337,7 +4398,8 @@ const _AFF_KEYS = ['pic50', 'pki', 'pkd', 'pec50'];
 
 /** Finite number or null — never NaN, never a stringified placeholder. */
 function _fin(v) {
-    const n = typeof v === 'string' ? Number.parseFloat(v) : v;
+    // Number() rejects trailing junk ("12abc") that parseFloat would accept.
+    const n = typeof v === 'string' ? (v.trim() === '' ? NaN : Number(v)) : v;
     return typeof n === 'number' && Number.isFinite(n) ? n : null;
 }
 
@@ -4482,7 +4544,7 @@ function _molThumbSvg(smiles, variant) {
 }
 
 function _drawThumb(host, tries = 0) {
-    if (!host || host.dataset.drawn) return;
+    if (!host || host.dataset.drawn || !host.isConnected) return;
     if (!RDKitModule) {
         // RDKit.js loads asynchronously; cards can render before it is up.
         if (tries < 40) setTimeout(() => _drawThumb(host, tries + 1), 250);
@@ -6465,9 +6527,10 @@ function renderMetrics(metrics) {
 }
 
 function escapeHtml(text) {
-    const d = document.createElement('div');
-    d.textContent = text;
-    return d.innerHTML;
+    // Safe for element content and quoted attribute values.
+    return String(text == null ? '' : text)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**
@@ -7111,9 +7174,15 @@ function updateSaveSection() {
     section.classList.remove('hidden');
 }
 
+/** Result-card checkboxes whose card is not hidden by the results filter. */
+function _visibleSaveCbs(checkedOnly) {
+    return Array.from(document.querySelectorAll('.save-ligand-cb')).filter(cb =>
+        (!checkedOnly || cb.checked) && !cb.closest('.result-card')?.classList.contains('hidden'));
+}
+
 function toggleAllSaveCheckboxes() {
-    const cbs = document.querySelectorAll('.save-ligand-cb');
-    const allChecked = cbs.length > 0 && Array.from(cbs).every(cb => cb.checked);
+    const cbs = _visibleSaveCbs(false);
+    const allChecked = cbs.length > 0 && cbs.every(cb => cb.checked);
     const newState = !allChecked;
     cbs.forEach(cb => cb.checked = newState);
     // Update toggle button visual state
@@ -7124,8 +7193,10 @@ function toggleAllSaveCheckboxes() {
 }
 
 function updateSaveSelectedCount() {
-    const ligandCount = document.querySelectorAll('.save-ligand-cb:checked').length;
-    const cbs = document.querySelectorAll('.save-ligand-cb');
+    // Under the "Selected" filter a checkbox change changes which cards qualify.
+    if (_resultsView.filter === 'selected') _applyResultsView();
+    const ligandCount = _visibleSaveCbs(true).length;
+    const cbs = _visibleSaveCbs(false);
     const el = document.getElementById('bulk-actions-count');
     if (el) el.textContent = `${ligandCount} selected`;
     // Sync toggle button visual with checkbox state
@@ -7136,11 +7207,7 @@ function updateSaveSelectedCount() {
 }
 
 function getSelectedSaveIndices() {
-    const indices = [];
-    document.querySelectorAll('.save-ligand-cb:checked').forEach(cb => {
-        indices.push(Number.parseInt(cb.dataset.idx));
-    });
-    return indices;
+    return _visibleSaveCbs(true).map(cb => Number.parseInt(cb.dataset.idx, 10));
 }
 
 /**
@@ -7330,8 +7397,7 @@ function _showSaveStatus(msg) {
 // =========================================================================
 
 function _getALSelectedIndices() {
-    const cbs = document.querySelectorAll('.save-ligand-cb:checked');
-    return Array.from(cbs).map(cb => Number.parseInt(cb.dataset.idx, 10));
+    return getSelectedSaveIndices();
 }
 
 function _estimateEpochs(n) {
@@ -7751,7 +7817,7 @@ async function confirmLoadCheckpoint(ckptPath) {
         state._alRound = 0;
         _updateModelCard();
         document.getElementById('model-load-expand')?.classList.add('hidden');
-        showToast(`Model switched to "${escapeHtml(data.name)}"`, 'success');
+        showToast(`Model switched to "${data.name}"`, 'success');
     } catch (e) {
         showToast('Failed to load checkpoint: ' + e.message, 'error');
     }
