@@ -77,8 +77,9 @@
             // Canvas only: no Mol* chrome, and no 1px plugin border (the box must
             // keep exactly the geometry the 3Dmol canvas has).
             const st = document.createElement('style');
-            st.textContent = '#viewer3d .msp-plugin-content{border:0!important}' +
-                '#viewer3d .msp-viewport-controls{display:none!important}';
+            // Both rules are lifted by body.priism-molstar-panel (Mol* panel toggle).
+            st.textContent = 'body:not(.priism-molstar-panel) #viewer3d .msp-plugin-content{border:0!important}' +
+                'body:not(.priism-molstar-panel) #viewer3d .msp-viewport-controls{display:none!important}';
             document.head.appendChild(st);
             const sc = document.createElement('script');
             sc.src = MOLSTAR_BASE + 'molstar.js';
@@ -161,8 +162,8 @@
             return molstar.Viewer.create(host, {
                 viewportBackgroundColor: bg,
                 layoutIsExpanded: false, layoutShowControls: false, layoutShowRemoteState: false,
-                layoutShowSequence: false, layoutShowLog: false, layoutShowLeftPanel: false,
-                collapseLeftPanel: true, collapseRightPanel: true,
+                layoutShowSequence: true, layoutShowLog: false, layoutShowLeftPanel: true,
+                collapseLeftPanel: false, collapseRightPanel: false,
                 viewportShowExpand: false, viewportShowControls: false, viewportShowSettings: false,
                 viewportShowSelectionMode: false, viewportShowAnimation: false,
                 viewportShowTrajectoryControls: false, viewportShowReset: false,
@@ -182,6 +183,25 @@
         });
         ready.catch(function (e) { console.error('[molstar-backend] init failed', e); });
         queue = ready.then(function () { }, function () { });
+
+        // Mol* own panels (sidebar, sequence, viewport buttons). They render inside
+        // `host`, which is absolutely positioned in the container, so the outer box
+        // never changes.
+        function setPanelVisible(on) {
+            document.body.classList.toggle('priism-molstar-panel', !!on);
+            return ready.then(function () {
+                try {
+                    mv.plugin.layout.setProps({
+                        showControls: !!on,
+                        regionState: { left: 'full', right: 'full', top: 'full', bottom: 'hidden' },
+                    });
+                    // 5.7: setProps changes the state but the layout React component is not
+                    // re-rendered; nudge it explicitly.
+                    mv.plugin.layout.events.updated.next(undefined);
+                } catch (e) { console.warn('[molstar-backend] panel', e); }
+                setTimeout(_fit, 50);
+            });
+        }
 
         // Keep Mol*'s drawing buffer in step with the container; never at 0x0.
         function _fit() {
@@ -223,20 +243,25 @@
             const b = mv.plugin.state.data.build();
             entry.compRefs.forEach(function (r) { b.delete(r); });
             entry.compRefs = [];
+            entry.reps = [];
             await b.commit();
         }
 
-        function _repParams(style) {
+        function _repParams(style, opacityOverride) {
             const out = [];
             const col = function (st) {
                 if (st.color === 'spectrum') return { color: 'sequence-id' };
                 if (st.color !== undefined && st.colorscheme === undefined) return { color: 'uniform', colorParams: { value: _toInt(st.color) } };
                 return { color: 'element-symbol', colorParams: { carbonColor: { name: 'element-symbol', params: {} } } };
             };
+            const A = function (v) {
+                if (opacityOverride !== null && opacityOverride !== undefined) return opacityOverride;
+                return v === undefined ? 1 : v;
+            };
             if (style.cartoon) {
                 const c = style.cartoon;
                 out.push(Object.assign({ type: 'cartoon', typeParams: {
-                    alpha: c.opacity === undefined ? 1 : c.opacity,
+                    alpha: A(c.opacity),
                     sizeFactor: c.thickness === undefined ? 0.2 : c.thickness,
                 } }, col(c)));
             }
@@ -246,41 +271,117 @@
                 const sr = st.radius === undefined ? 0.15 : st.radius;
                 const op = Math.min(st.opacity === undefined ? 1 : st.opacity, sp && sp.opacity !== undefined ? sp.opacity : 1);
                 out.push(Object.assign({ type: 'ball-and-stick', typeParams: {
-                    alpha: op, sizeFactor: sr,
+                    alpha: A(op), sizeFactor: sr,
                     sizeAspectRatio: sp ? Math.max(0.2, (sp.radius === undefined ? 0.3 : sp.radius) / sr * 0.5) : 1,
                 } }, col(sp && !style.stick ? sp : st)));
             }
             return out;
         }
 
-        async function _applyStyle(entry) {
-            if (!entry.structure || entry.removed) return;
-            const sig = JSON.stringify(entry.styles);
-            if (sig === entry.appliedSig) return;
-            entry.appliedSig = sig;
-            await _clearReps(entry);
-            const bs = mv.plugin.builders.structure;
-            for (const item of entry.styles) {
-                const reps = _repParams(item.style);
-                if (!reps.length) continue;
-                let comp;
-                const loci = _locusFor(entry, item.sel);
-                if (loci) {
-                    if (L.StructureElement.Loci.isEmpty(loci)) continue;
-                    const bundle = L.StructureElement.Bundle.fromLoci(loci);
-                    comp = await bs.tryCreateComponentFromExpression(entry.structRef,
-                        L.StructureElement.Bundle.toExpression(bundle), 'priism-' + entry.id + '-' + entry.compRefs.length);
-                } else {
-                    comp = await bs.tryCreateComponentStatic(entry.structRef, 'all', { label: 'priism-all' });
-                }
-                if (!comp) continue;
-                entry.compRefs.push(comp.ref);
-                for (const rp of reps) await bs.representation.addRepresentation(comp, rp);
-            }
+        // Flat plan of every representation an entry should have:
+        // [{item, selKey, spec}] in creation order.
+        function _planFor(entry) {
+            const plan = [];
+            entry.styles.forEach(function (item, i) {
+                _repParams(item.style, entry.opacity).forEach(function (spec) {
+                    plan.push({ item: item, i: i, spec: spec });
+                });
+            });
+            return plan;
+        }
+        function _shapeSig(plan) {
+            return JSON.stringify(plan.map(function (p) {
+                const tp = Object.assign({}, p.spec.typeParams); delete tp.alpha;
+                return [p.i, p.item.sel, Object.assign({}, p.spec, { typeParams: tp })];
+            }));
+        }
+        function _isEmptyStyle(styles) {
+            return styles.every(function (it) { return !it.sel && !Object.keys(it.style).length; });
         }
 
+        // Full rebuild of an entry's components/representations (async).
+        async function _rebuild(entry, plan) {
+            await _clearReps(entry);
+            const bs = mv.plugin.builders.structure;
+            const comps = new Map();
+            for (const p of plan) {
+                let comp = comps.get(p.i);
+                if (comp === undefined) {
+                    const loci = _locusFor(entry, p.item.sel);
+                    if (loci) {
+                        if (L.StructureElement.Loci.isEmpty(loci)) { comps.set(p.i, null); continue; }
+                        const bundle = L.StructureElement.Bundle.fromLoci(loci);
+                        comp = await bs.tryCreateComponentFromExpression(entry.structRef,
+                            L.StructureElement.Bundle.toExpression(bundle), 'priism-' + entry.id + '-' + p.i);
+                    } else {
+                        comp = await bs.tryCreateComponentStatic(entry.structRef, 'all', { label: 'priism-all' });
+                    }
+                    comps.set(p.i, comp || null);
+                    if (comp) entry.compRefs.push(comp.ref);
+                }
+                if (!comp) continue;
+                const rep = await bs.representation.addRepresentation(comp, p.spec);
+                entry.reps.push({ ref: rep && rep.ref, alpha: p.spec.typeParams.alpha });
+            }
+            entry.shapeSig = _shapeSig(plan);
+        }
+
+        // Apply the pending style/visibility state of a set of entries. Rebuilds
+        // run one by one; alpha-only changes and visibility flips are merged into
+        // a single state transaction / a single hierarchy call.
+        async function _flush(entries) {
+            const alphaB = mv.plugin.state.data.build();
+            let alphaN = 0;
+            const toHide = [], toShow = [];
+            for (const entry of entries) {
+                if (!entry.structure || entry.removed) continue;
+                const wantHidden = _isEmptyStyle(entry.styles);
+                if (!wantHidden) {
+                    const plan = _planFor(entry);
+                    const sig = _shapeSig(plan);
+                    if (!entry.shapeSig || sig !== entry.shapeSig || entry.reps.length !== plan.length) {
+                        await _rebuild(entry, plan);
+                        entry.hiddenApplied = undefined; // new cells: force an explicit show/hide below
+                    } else {
+                        plan.forEach(function (p, k) {
+                            const r = entry.reps[k];
+                            if (r && r.ref && r.alpha !== p.spec.typeParams.alpha) {
+                                const a = p.spec.typeParams.alpha;
+                                alphaB.to(r.ref).update(function (old) {
+                                    if (old && old.type && old.type.params) old.type.params.alpha = a;
+                                });
+                                r.alpha = a; alphaN++;
+                            }
+                        });
+                    }
+                }
+                const hide = wantHidden || entry.hidden;
+                if (hide !== entry.hiddenApplied) (hide ? toHide : toShow).push(entry);
+            }
+            if (alphaN) await alphaB.commit();
+            const H = mv.plugin.managers.structure.hierarchy;
+            const refOf = function (entry) {
+                return H.current.structures.find(function (s) { return s.cell.transform.ref === entry.structRef.ref; });
+            };
+            const hs = toHide.map(refOf).filter(Boolean), ss = toShow.map(refOf).filter(Boolean);
+            if (hs.length) H.toggleVisibility(hs, 'hide');
+            if (ss.length) H.toggleVisibility(ss, 'show');
+            toHide.forEach(function (e) { e.hiddenApplied = true; });
+            toShow.forEach(function (e) { e.hiddenApplied = false; });
+        }
+
+        const pendingFlush = new Set();
+        let flushScheduled = false;
         function _scheduleStyle(entry) {
-            enqueue(function () { return _applyStyle(entry); });
+            pendingFlush.add(entry);
+            if (flushScheduled) return;
+            flushScheduled = true;
+            // Coalesce every style/visibility call made in this JS tick.
+            Promise.resolve().then(function () {
+                flushScheduled = false;
+                const list = Array.from(pendingFlush); pendingFlush.clear();
+                enqueue(function () { return _flush(list); });
+            });
         }
 
         function _styleVerb(replace) {
@@ -297,8 +398,8 @@
         function addModel(data, fmt) {
             const f = String(fmt || 'pdb').toLowerCase();
             const entry = {
-                id: nextId++, fmt: f, structRef: null, structure: null, compRefs: [], styles: [],
-                appliedSig: null, removed: false, refs: {},
+                id: nextId++, fmt: f, structRef: null, structure: null, compRefs: [], reps: [], styles: [],
+                shapeSig: null, hidden: false, hiddenApplied: false, opacity: null, removed: false, refs: {},
                 atoms: _parseAtoms(data, f === 'cif' || f === 'mmcif' ? 'cif' : f),
             };
             const handle = {
@@ -316,26 +417,48 @@
                 const struct = await b.structure.createStructure(model);
                 entry.refs = { data: raw.ref, trajectory: traj.ref, model: model.ref, structure: struct.ref };
                 entry.structRef = struct; entry.structure = struct.data;
-                if (entry.removed) { await _removeEntry(entry); return; }
-                await _applyStyle(entry);
+                if (entry.removed) { await _removeEntries([entry]); return; }
+                await _flush([entry]);
             });
             return handle;
         }
 
-        async function _removeEntry(entry) {
-            entry.removed = true;
-            if (mv && entry.refs.data) {
-                try { await mv.plugin.build().delete(entry.refs.data).commit(); } catch (e) { /* ignore */ }
-            }
-            entry.structure = null; entry.compRefs = [];
+        // Remove several models in one state transaction.
+        async function _removeEntries(list) {
+            const b = mv && mv.plugin.state.data.build();
+            list.forEach(function (entry) {
+                entry.removed = true;
+                if (b && entry.refs.data) b.delete(entry.refs.data);
+                entry.structure = null; entry.compRefs = []; entry.reps = [];
+            });
+            if (b) { try { await b.commit(); } catch (e) { /* ignore */ } }
         }
 
+        const pendingRemove = [];
         function removeModel(handle) {
             if (!handle || !handle.__molstarEntry) return;
             const entry = handle.__molstarEntry;
             entry.removed = true;
             models.delete(handle);
-            enqueue(function () { return _removeEntry(entry); });
+            pendingRemove.push(entry);
+            if (pendingRemove.length > 1) return;
+            Promise.resolve().then(function () {
+                const list = pendingRemove.splice(0);
+                enqueue(function () { return _removeEntries(list); });
+            });
+        }
+
+        // Visibility / alpha of a whole model without touching its structure
+        // (no re-parse): handled by _flush via cell state / representation params.
+        function setModelVisible(handle, visible) {
+            if (!handle || !handle.__molstarEntry) return;
+            handle.__molstarEntry.hidden = !visible;
+            _scheduleStyle(handle.__molstarEntry);
+        }
+        function setModelOpacity(handle, alpha) {
+            if (!handle || !handle.__molstarEntry) return;
+            handle.__molstarEntry.opacity = alpha === null || alpha === undefined ? null : Math.max(0, Math.min(1, alpha));
+            _scheduleStyle(handle.__molstarEntry);
         }
 
         function zoomTo(sel, ms) {
@@ -368,6 +491,10 @@
             zoomTo: zoomTo,
             render: function () { if (mv) { try { mv.plugin.canvas3d.requestDraw(); } catch (e) { /* ignore */ } } },
             resize: _fit,
+            setPanelVisible: setPanelVisible,
+            setModelVisible: setModelVisible,
+            setModelOpacity: setModelOpacity,
+            batch: function (fn) { return fn(); }, // calls in one tick are coalesced already
             clear: function () { Array.from(models.keys()).forEach(removeModel); },
             removeAllModels: function () { Array.from(models.keys()).forEach(removeModel); },
             // Harmless-value stubs (stage 1 does not draw these).

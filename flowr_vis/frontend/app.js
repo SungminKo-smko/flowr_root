@@ -1187,6 +1187,7 @@ function initViewer() {
     // setClickable is applied in renderLigand() and reapplied after every
     // setStyle call in reapplyClickable().
     state.viewer.render();
+    _initMolstarPanelToggle();
     _attachLassoListeners();
 
     // Track whether mouse is inside the viewer canvas
@@ -3267,6 +3268,32 @@ function toggleSurface() {
     }
 }
 
+// ===== Mol* backend panel toggle (only when ViewerAdapter runs the Mol* backend) =====
+
+function _syncMolstarPanelBtn(on) {
+    const btn = document.getElementById('btn-molstar-panel');
+    if (!btn) return;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+
+function toggleMolstarPanel(force) {
+    if (!state.viewer || state.viewer.backend !== 'molstar') return;
+    const on = typeof force === 'boolean' ? force : localStorage.getItem('priism.molstarPanel') !== '1';
+    try { localStorage.setItem('priism.molstarPanel', on ? '1' : '0'); } catch (e) { /* ignore */ }
+    _syncMolstarPanelBtn(on);
+    state.viewer.setPanelVisible(on);
+}
+
+function _initMolstarPanelToggle() {
+    if (!state.viewer || state.viewer.backend !== 'molstar') return;
+    ['molstar-panel-sep', 'molstar-panel-group'].forEach(id => document.getElementById(id)?.classList.remove('hidden'));
+    let on = false;
+    try { on = localStorage.getItem('priism.molstarPanel') === '1'; } catch (e) { /* ignore */ }
+    _syncMolstarPanelBtn(on);
+    if (on) state.viewer.setPanelVisible(true);
+}
+
 // ===== Molstar Explorer =====
 
 function toggleMolstar() {
@@ -3409,6 +3436,12 @@ function clearGeneratedLigands() {
  */
 function _clearOverlayModels() {
     if (!state.viewer) return;
+    if (state._overlayCache) {
+        state._overlayCache.forEach(e => {
+            try { state.viewer.removeModel(e.model); } catch (err) { console.debug('Model already removed:', err.message); }
+        });
+        state._overlayCache.clear();
+    }
     state.selectedOverlayModels.forEach(m => {
         try { state.viewer.removeModel(m); } catch (e) { console.debug('Model already removed:', e.message); }
     });
@@ -5019,8 +5052,8 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
             reapplyHoverable();
         }
 
-        // Clean up any overlay models from reference view
-        _clearOverlayModels();
+        // Clean up any overlay models from reference view (Mol*: just hide them)
+        if (state.viewer.backend === 'molstar') _updateOverlayModels(); else _clearOverlayModels();
 
         state.viewer.render();
 
@@ -5358,7 +5391,47 @@ function showReferenceLigandView(opts = {}) {
  * Add/remove transparent overlay models for selected (checked) generated ligands.
  * Only shown when activeView === 'ref'.
  */
+const _OVERLAY_STYLE = {
+    stick: { radius: 0.1, colorscheme: 'Jmol', opacity: 0.3 },
+    sphere: { radius: 0.15, colorscheme: 'Jmol', opacity: 0.3 },
+};
+
+/**
+ * Mol* variant: overlay models are cached per result index and toggled with
+ * handle visibility, so ticking a box neither re-parses nor re-adds anything.
+ */
+function _updateOverlayModelsCached() {
+    if (!state._overlayCache) state._overlayCache = new Map();
+    const cache = state._overlayCache;
+    const want = new Set(state.activeView === 'ref' ? getSelectedSaveIndices() : []);
+    // Drop cached overlays whose result is gone or whose SDF changed.
+    cache.forEach((e, idx) => {
+        const r = state.generatedResults[idx];
+        const sdf = r ? _getGenSdf(r) : null;
+        if (!sdf || sdf !== e.sdf) {
+            try { state.viewer.removeModel(e.model); } catch (err) { console.debug(err.message); }
+            cache.delete(idx);
+        }
+    });
+    want.forEach(idx => {
+        const result = state.generatedResults[idx];
+        const sdf = result ? _getGenSdf(result) : null;
+        if (!sdf) return;
+        let e = cache.get(idx);
+        if (!e) {
+            const model = state.viewer.addModel(sdf, 'sdf');
+            state.viewer.setStyle({ model }, _OVERLAY_STYLE);
+            e = { model, sdf };
+            cache.set(idx, e);
+        }
+        state.viewer.setModelVisible(e.model, true);
+    });
+    cache.forEach((e, idx) => { if (!want.has(idx)) state.viewer.setModelVisible(e.model, false); });
+    state.viewer.render();
+}
+
 function _updateOverlayModels() {
+    if (state.viewer && state.viewer.backend === 'molstar') { _updateOverlayModelsCached(); return; }
     // Always clean up existing overlays first
     _clearOverlayModels();
 
@@ -5377,13 +5450,7 @@ function _updateOverlayModels() {
         const sdf = _getGenSdf(result);
         if (!sdf) return;
         const model = state.viewer.addModel(sdf, 'sdf');
-        state.viewer.setStyle(
-            { model },
-            {
-                stick: { radius: 0.1, colorscheme: 'Jmol', opacity: 0.3 },
-                sphere: { radius: 0.15, colorscheme: 'Jmol', opacity: 0.3 },
-            }
-        );
+        state.viewer.setStyle({ model }, _OVERLAY_STYLE);
         state.selectedOverlayModels.push(model);
     });
 
