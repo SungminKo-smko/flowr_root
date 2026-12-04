@@ -1116,6 +1116,11 @@ function _resetAppState(opts = {}) {
     // Hide Ligand button
     const hideLigBtn = document.getElementById('btn-hide-ligand');
     if (hideLigBtn) { hideLigBtn.textContent = 'Hide Ligand'; hideLigBtn.classList.remove('active'); }
+    // Viewer toolbar toggles mirror the state flags reset above.
+    document.querySelectorAll('#btn-surface, #btn-full-atom, #btn-binding-site, #btn-int-ref')
+        .forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('#view-complex, #view-protein, #view-ligand')
+        .forEach(b => b.classList.toggle('active', b.id === `view-${state.viewMode}`));
     // Status badge & device badge
     setBadge('idle', 'Ready');
     _updateDeviceBadge('NO GPU', 'idle');

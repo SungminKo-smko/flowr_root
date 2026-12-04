@@ -170,6 +170,8 @@
                     // outside the current view (e.g. selection markers); 3Dmol never moves the
                     // camera on its own, and the app calls zoomTo explicitly where it wants to.
                     viewer.plugin.canvas3d.setProps({ camera: { manualReset: true } });
+                    // Hover/pick one atom, not its whole residue (a ligand is a single residue).
+                    viewer.plugin.managers.interactivity.setProps({ granularity: 'element' });
                     viewer.plugin.canvas3d.setProps({ renderer: {
                         backgroundColor: _toInt(bg),
                         highlightColor: _toInt(_cssColor('--selected-viewer', '#9B4DD8')),
@@ -446,17 +448,21 @@
 
         function zoomTo(sel, ms) {
             const targets = _modelsFor(sel);
-            enqueue(async function () {
+            // Defer one microtask so style/visibility calls made earlier in this tick are
+            // flushed first: camera.reset() frames the VISIBLE bounds (3Dmol framed all atoms).
+            Promise.resolve().then(function () { enqueue(async function () {
                 if (!mv) return;
                 const dur = ms || 0;
                 const loaded = targets.filter(function (e) { return e.structure && !e.removed; });
                 if (!loaded.length) return;
                 if (!sel || !sel.model) {
+                    // Let the visibility changes of the flush above reach the scene bounds.
+                    await new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); });
                     mv.plugin.managers.camera.reset(undefined, dur);
                 } else {
-                    mv.plugin.managers.camera.focusLoci(L.StructureElement.Loci.all(loaded[0].structure), { durationMs: dur });
+                    mv.plugin.managers.camera.focusLoci(L.StructureElement.Loci.all(loaded[0].structure), { durationMs: dur, extraRadius: 0, minRadius: 3 });
                 }
-            });
+            }); });
         }
 
         // Mol*'s own click behaviours (toggle-select the residue, focus it, centre the
@@ -913,8 +919,43 @@
             if (l.el.parentNode) l.el.parentNode.removeChild(l.el);
         }
 
+        // ---- PNG export: Mol*'s viewport screenshot helper (canvas-size PNG), with the
+        // DOM atom labels composited on top (they are not part of the WebGL canvas). ----
+        async function pngURI() {
+            await ready;
+            const uri = await mv.plugin.helpers.viewportScreenshot.getImageDataUri();
+            if (!labels.size) return uri;
+            const img = new Image();
+            img.src = uri;
+            await img.decode();
+            const c = document.createElement('canvas');
+            c.width = img.naturalWidth; c.height = img.naturalHeight;
+            const g = c.getContext('2d');
+            g.drawImage(img, 0, 0);
+            const cv = _canvasEl(), cr = cv.getBoundingClientRect();
+            const k = c.width / cr.width;
+            g.textAlign = 'center'; g.textBaseline = 'middle';
+            labels.forEach(function (l) {
+                const p = _projectClient(l.pos.x, l.pos.y, l.pos.z);
+                if (!p) return;
+                const x = (p.x - cr.left) * k, y = (p.y - cr.top) * k;
+                g.font = (parseFloat(l.el.style.fontSize) || 13) * k + 'px sans-serif';
+                g.lineWidth = 3 * k; g.strokeStyle = '#fff'; g.strokeText(l.el.textContent, x, y);
+                g.fillStyle = l.el.style.color || '#333'; g.fillText(l.el.textContent, x, y);
+            });
+            return c.toDataURL('image/png');
+        }
+        async function downloadPng(filename) {
+            const a = document.createElement('a');
+            a.href = await pngURI();
+            a.download = filename || 'viewer.png';
+            document.body.appendChild(a); a.click(); a.remove();
+        }
+
         const own = {
             backend: 'molstar',
+            pngURI: pngURI,
+            downloadPng: downloadPng,
             ready: ready,
             models: models,
             getRefs: function (handle) { return handle && handle.__molstarEntry ? handle.__molstarEntry.refs : null; },
