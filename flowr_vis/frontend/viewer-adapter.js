@@ -74,12 +74,10 @@
                 l.rel = 'stylesheet'; l.href = MOLSTAR_BASE + f;
                 document.head.appendChild(l);
             });
-            // Canvas only: no Mol* chrome, and no 1px plugin border (the box must
-            // keep exactly the geometry the 3Dmol canvas has).
+            // No 1px plugin border (the box must keep exactly the geometry the 3Dmol
+            // canvas has). Mol*'s native viewport button column stays visible.
             const st = document.createElement('style');
-            // Both rules are lifted by body.priism-molstar-panel (Mol* panel toggle).
-            st.textContent = 'body:not(.priism-molstar-panel) #viewer3d .msp-plugin-content{border:0!important}' +
-                'body:not(.priism-molstar-panel) #viewer3d .msp-viewport-controls{display:none!important}';
+            st.textContent = '#viewer3d .msp-plugin-content{border:0!important}';
             document.head.appendChild(st);
             const sc = document.createElement('script');
             sc.src = MOLSTAR_BASE + 'molstar.js';
@@ -164,10 +162,7 @@
                 layoutIsExpanded: false, layoutShowControls: false, layoutShowRemoteState: false,
                 layoutShowSequence: true, layoutShowLog: false, layoutShowLeftPanel: true,
                 collapseLeftPanel: false, collapseRightPanel: false,
-                viewportShowExpand: false, viewportShowControls: false, viewportShowSettings: false,
-                viewportShowSelectionMode: false, viewportShowAnimation: false,
-                viewportShowTrajectoryControls: false, viewportShowReset: false,
-                viewportShowScreenshotControls: false,
+                viewportShowExpand: true, viewportShowSelectionMode: true, viewportShowAnimation: false,
             }).then(function (viewer) {
                 mv = viewer; L = molstar.lib.structure;
                 try {
@@ -188,25 +183,6 @@
         });
         ready.catch(function (e) { console.error('[molstar-backend] init failed', e); });
         queue = ready.then(function () { }, function () { });
-
-        // Mol* own panels (sidebar, sequence, viewport buttons). They render inside
-        // `host`, which is absolutely positioned in the container, so the outer box
-        // never changes.
-        function setPanelVisible(on) {
-            document.body.classList.toggle('priism-molstar-panel', !!on);
-            return ready.then(function () {
-                try {
-                    mv.plugin.layout.setProps({
-                        showControls: !!on,
-                        regionState: { left: 'full', right: 'full', top: 'full', bottom: 'hidden' },
-                    });
-                    // 5.7: setProps changes the state but the layout React component is not
-                    // re-rendered; nudge it explicitly.
-                    mv.plugin.layout.events.updated.next(undefined);
-                } catch (e) { console.warn('[molstar-backend] panel', e); }
-                setTimeout(_fit, 50);
-            });
-        }
 
         // Keep Mol*'s drawing buffer in step with the container; never at 0x0.
         function _fit() {
@@ -798,7 +774,6 @@
             zoomTo: zoomTo,
             render: function () { if (mv) { try { mv.plugin.canvas3d.requestDraw(); } catch (e) { /* ignore */ } } },
             resize: _fit,
-            setPanelVisible: setPanelVisible,
             setModelVisible: setModelVisible,
             setModelOpacity: setModelOpacity,
             batch: function (fn) { return fn(); }, // calls in one tick are coalesced already

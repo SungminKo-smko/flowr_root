@@ -1187,7 +1187,6 @@ function initViewer() {
     // setClickable is applied in renderLigand() and reapplied after every
     // setStyle call in reapplyClickable().
     state.viewer.render();
-    _initMolstarPanelToggle();
     _attachLassoListeners();
 
     // Track whether mouse is inside the viewer canvas
@@ -3268,32 +3267,6 @@ function toggleSurface() {
         btn.classList.remove('active');
         state.viewer.render();
     }
-}
-
-// ===== Mol* backend panel toggle (only when ViewerAdapter runs the Mol* backend) =====
-
-function _syncMolstarPanelBtn(on) {
-    const btn = document.getElementById('btn-molstar-panel');
-    if (!btn) return;
-    btn.classList.toggle('active', on);
-    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-}
-
-function toggleMolstarPanel(force) {
-    if (!state.viewer || state.viewer.backend !== 'molstar') return;
-    const on = typeof force === 'boolean' ? force : localStorage.getItem('priism.molstarPanel') !== '1';
-    try { localStorage.setItem('priism.molstarPanel', on ? '1' : '0'); } catch (e) { /* ignore */ }
-    _syncMolstarPanelBtn(on);
-    state.viewer.setPanelVisible(on);
-}
-
-function _initMolstarPanelToggle() {
-    if (!state.viewer || state.viewer.backend !== 'molstar') return;
-    ['molstar-panel-sep', 'molstar-panel-group'].forEach(id => document.getElementById(id)?.classList.remove('hidden'));
-    let on = false;
-    try { on = localStorage.getItem('priism.molstarPanel') === '1'; } catch (e) { /* ignore */ }
-    _syncMolstarPanelBtn(on);
-    if (on) state.viewer.setPanelVisible(true);
 }
 
 // ===== Molstar Explorer =====
