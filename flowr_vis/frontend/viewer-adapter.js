@@ -61,7 +61,7 @@
        Default backend. ?viewer=3dmol / localStorage priism.viewer=3dmol selects legacy 3Dmol.
        The Mol* bundle is loaded lazily; every mutating call is queued behind
        init so the synchronous 3Dmol-shaped API of app.js keeps working.
-       Verbs outside stage 1 are logged no-ops.
+       Verbs without a Mol* equivalent are logged no-ops.
        ====================================================================== */
     const MOLSTAR_BASE = '/static/lib/molstar/';
     let _molstarLibPromise = null;
@@ -178,7 +178,7 @@
                 } catch (e) { console.debug('[molstar-backend] renderer props', e); }
                 _fit();
                 _initPicking(viewer);
-                return _quietBehaviors(viewer).then(function () { return viewer; });
+                return _initMvsTemplate(viewer).then(function () { return _quietBehaviors(viewer); }).then(function () { return viewer; });
             });
         });
         ready.catch(function (e) { console.error('[molstar-backend] init failed', e); });
@@ -347,6 +347,8 @@
             const hs = toHide.map(refOf).filter(Boolean), ss = toShow.map(refOf).filter(Boolean);
             if (hs.length) H.toggleVisibility(hs, 'hide');
             if (ss.length) H.toggleVisibility(ss, 'show');
+            // Mol* un-hides the whole subtree on show: re-hide a surface that is switched off.
+            toShow.forEach(function (e) { if (e.surf && !e.surf.shown) _setSurfaceShown(e, false); });
             toHide.forEach(function (e) { e.hiddenApplied = true; });
             toShow.forEach(function (e) { e.hiddenApplied = false; });
         }
@@ -410,7 +412,7 @@
             list.forEach(function (entry) {
                 entry.removed = true;
                 if (b && entry.refs.data) b.delete(entry.refs.data);
-                entry.structure = null; entry.compRefs = []; entry.reps = [];
+                entry.structure = null; entry.compRefs = []; entry.reps = []; entry.surf = null;
             });
             if (b) { try { await b.commit(); } catch (e) { /* ignore */ } }
         }
@@ -692,12 +694,106 @@
             Promise.resolve().then(function () {
                 markerFlushScheduled = false;
                 const list = Array.from(dirtyGroups); dirtyGroups.clear();
-                enqueue(async function () { for (const g of list) await _rebuildMarkerGroup(g); });
+                enqueue(async function () { for (const g of list) await (g.mvs ? _rebuildMvsGroup(g) : _rebuildMarkerGroup(g)); });
             });
         }
 
+        // ---- prior cloud / interaction lines: Mol* MolViewSpec primitive meshes ----
+        // The bundle has no exported MeshBuilder, but its MolViewSpec extension draws real
+        // GPU meshes: `ellipsoid` (a sphere) and `tube` (with dash_length). mvs.loadMVS
+        // cannot be used at runtime because it replaces the whole state tree, so at init
+        // (empty state) one throwaway loadMVS captures the three transformers and their
+        // default params; afterwards the same 3-node subtree (inline data -> mesh shape ->
+        // shape representation) is applied directly into the live tree. All shapes with
+        // the same opacity share ONE subtree (one mesh), so 1000+ cloud points stay cheap.
+        // Like marker groups, a group is rebuilt (new subtree first, then the old one
+        // deleted) once per JS tick.
+        let mvsTpl = null;
+        async function _initMvsTemplate(viewer) {
+            try {
+                const pl = viewer.plugin, mvs = window.molstar.PluginExtensions.mvs;
+                const props0 = JSON.parse(JSON.stringify(pl.canvas3d.props));
+                const bld = mvs.createBuilder();
+                const pr = bld.primitives({ opacity: 0.5 });
+                pr.sphere({ center: [0, 0, 0], radius: 1, color: '#ffffff' });
+                pr.tube({ start: [0, 0, 0], end: [1, 0, 0], radius: 0.1, color: '#ffffff', dash_length: 0.2 });
+                await mvs.loadMVS(pl, bld.getState(), { keepCamera: true, sanityChecks: false });
+                const T = {}, tpl = {};
+                pl.state.data.cells.forEach(function (c) {
+                    const id = c.transform.transformer.id;
+                    if (c.transform.params === undefined) return;
+                    if (!T[id]) T[id] = c.transform.transformer;
+                    if (id === 'mvs.mvs-inline-primitive-data') tpl.node = JSON.parse(JSON.stringify(c.transform.params.node));
+                    if (id === 'mvs.shape-representation-3d' && !tpl.repr) tpl.repr = JSON.parse(JSON.stringify(c.transform.params));
+                });
+                const del = pl.state.data.build();
+                pl.state.data.cells.forEach(function (c, k) { if (k !== _MVS_ROOT) del.delete(k); });
+                await del.commit();
+                pl.canvas3d.setProps(props0);
+                tpl.data = T['mvs.mvs-inline-primitive-data']; tpl.mesh = T['mvs.mvs-build-primitive-shape']; tpl.rep = T['mvs.shape-representation-3d'];
+                if (tpl.data && tpl.mesh && tpl.rep && tpl.node && tpl.repr) {
+                    tpl.sphere = tpl.node.children.find(function (c) { return c.params.kind === 'ellipsoid'; });
+                    tpl.tube = tpl.node.children.find(function (c) { return c.params.kind === 'tube'; });
+                    mvsTpl = tpl;
+                }
+            } catch (e) { console.warn('[molstar-backend] mvs template', e); }
+        }
+
+        const _MVS_ROOT = '-=root=-';
+        async function _rebuildMvsGroup(g) {
+            const plugin = mv.plugin;
+            const oldRefs = g.refs; g.refs = [];
+            if (g.items.size && mvsTpl) {
+                const hex = function (c) { return '#' + _toInt(c).toString(16).padStart(6, '0'); };
+                const node = JSON.parse(JSON.stringify(mvsTpl.node));
+                node.params.opacity = g.opacity;
+                node.children = [];
+                g.items.forEach(function (it) {
+                    const sp = it.spec, col = hex(sp.color === undefined ? 0xffffff : sp.color);
+                    if (it.kind === 'sphere') {
+                        const ch = JSON.parse(JSON.stringify(mvsTpl.sphere));
+                        Object.assign(ch.params, { center: [sp.center.x, sp.center.y, sp.center.z], radius: sp.radius, color: col });
+                        node.children.push(ch);
+                    } else {
+                        const ch = JSON.parse(JSON.stringify(mvsTpl.tube));
+                        Object.assign(ch.params, { start: [sp.start.x, sp.start.y, sp.start.z], end: [sp.end.x, sp.end.y, sp.end.z],
+                            radius: sp.radius === undefined ? 0.1 : sp.radius, color: col, dash_length: sp.dashed ? (sp.dashLength || 0.15) : null });
+                        node.children.push(ch);
+                    }
+                });
+                const bd = plugin.state.data.build();
+                const d = bd.toRoot().apply(mvsTpl.data, { node: node });
+                const m = d.apply(mvsTpl.mesh, { kind: 'mesh' });
+                const r = m.apply(mvsTpl.rep, Object.assign({}, mvsTpl.repr, { alpha: g.opacity }));
+                g.refs = [d.ref];
+                await bd.commit();
+                try { plugin.state.data.cells.get(r.ref).obj.data.repr.setState({ pickable: false }); } catch (e) { /* ignore */ }
+            } else if (!g.items.size) {
+                mvsGroups.delete(g.key);
+            } else {
+                notYet('mvs shapes (template unavailable)');
+            }
+            if (oldRefs.length) {
+                const bd = plugin.state.data.build();
+                oldRefs.forEach(function (r) { if (plugin.state.data.cells.has(r)) bd.delete(r); });
+                await bd.commit();
+            }
+        }
+        const mvsGroups = new Map();
+        function _addMvsShape(kind, spec) {
+            const opacity = spec.opacity === undefined ? 1 : spec.opacity;
+            const key = 'mvs|' + opacity;
+            let g = mvsGroups.get(key);
+            if (!g) { g = { key: key, mvs: true, opacity: opacity, items: new Set(), refs: [] }; mvsGroups.set(key, g); }
+            const item = { _molstarShape: true, kind: kind, spec: spec, group: g };
+            g.items.add(item);
+            _scheduleMarkers(g);
+            return item;
+        }
+
         function addSphere(spec) {
-            if (!spec || !spec.selectionMarker || !spec.center) { notYet('addSphere (non-marker)'); return { _molstarNoop: true }; }
+            if (!spec || !spec.center) { notYet('addSphere (no center)'); return { _molstarNoop: true }; }
+            if (!spec.selectionMarker) return _addMvsShape('sphere', spec);
             const color = _toInt(spec.color === undefined ? 0xffffff : spec.color);
             const opacity = spec.opacity === undefined ? 1 : spec.opacity;
             const wire = !!spec.wireframe;
@@ -712,9 +808,67 @@
             _scheduleMarkers(g);
             return item;
         }
+        function addCylinder(spec) {
+            if (!spec || !spec.start || !spec.end) { notYet('addCylinder (no ends)'); return { _molstarNoop: true }; }
+            return _addMvsShape('tube', spec);
+        }
         function removeShape(h) {
-            if (!h || !h._molstarMarker || !h.group) return;
-            if (h.group.items.delete(h)) _scheduleMarkers(h.group);
+            if (!h || !h.group) return;
+            if ((h._molstarMarker || h._molstarShape) && h.group.items.delete(h)) _scheduleMarkers(h.group);
+        }
+
+        // ---- surfaces: molecular-surface representation per model ----
+        // One extra component+representation per model, created lazily and then only
+        // shown/hidden and re-alpha'd (never rebuilt), so toggling adds no state cells.
+        async function _applySurface(entry, want) {
+            if (!entry.structure || entry.removed) return;
+            const plugin = mv.plugin;
+            let s = entry.surf;
+            if (!s) {
+                const bs = plugin.builders.structure;
+                // Own tag key: tryCreateComponentStatic('all') would REUSE the component _rebuild
+                // makes (same 'static-all' tag) and delete the surface with it.
+                const comp = await bs.tryCreateComponent(entry.structRef,
+                    { type: { name: 'static', params: 'all' }, nullIfEmpty: true, label: 'priism-surface' }, 'priism-surface');
+                if (!comp || entry.removed) return;
+                const rep = await bs.representation.addRepresentation(comp, {
+                    type: 'molecular-surface', typeParams: { alpha: want.alpha, ignoreHydrogens: true },
+                    color: 'uniform', colorParams: { value: want.color },
+                });
+                s = entry.surf = { comp: comp.ref, rep: rep.ref, alpha: want.alpha, color: want.color, shown: true };
+                try { plugin.state.data.cells.get(rep.ref).obj.data.repr.setState({ pickable: false }); } catch (e) { /* ignore */ }
+                return;
+            }
+            if (want.alpha !== s.alpha || want.color !== s.color) {
+                const b = plugin.state.data.build();
+                b.to(s.rep).update(function (old) {
+                    old.type.params.alpha = want.alpha;
+                    old.colorTheme.params.value = want.color;
+                });
+                await b.commit();
+                s.alpha = want.alpha; s.color = want.color;
+            }
+            await _setSurfaceShown(entry, true);
+        }
+        async function _setSurfaceShown(entry, on) {
+            const s = entry.surf;
+            if (!s || entry.removed) return;
+            s.shown = on;
+            if (mv.plugin.state.data.cells.has(s.rep)) await mv.plugin.state.data.updateCellState(s.rep, { isHidden: !on });
+        }
+        function addSurface(type, style, sel) {
+            const want = {
+                alpha: style && style.opacity !== undefined ? style.opacity : 1,
+                color: _toInt(style && style.color !== undefined ? style.color : 0xffffff),
+            };
+            const targets = _modelsFor(sel);
+            targets.forEach(function (e) { e.surfWant = true; });
+            return enqueue(function () { return Promise.all(targets.map(function (e) { return _applySurface(e, want); })); }).then(function () { return 0; });
+        }
+        function removeAllSurfaces() {
+            models.forEach(function (e) { e.surfWant = false; });
+            const list = Array.from(models.values());
+            enqueue(function () { return Promise.all(list.map(function (e) { return _setSurfaceShown(e, false); })); });
         }
 
         // ---- atom labels: DOM overlay projected through modelToScreen ----
@@ -788,7 +942,7 @@
             },
             addSphere: addSphere, removeShape: removeShape,
             addLabel: addLabel, removeLabel: removeLabel,
-            addSurface: function () { notYet('addSurface'); return Promise.resolve(0); },
+            addSurface: addSurface, removeAllSurfaces: removeAllSurfaces, addCylinder: addCylinder,
         };
         const stubs = {};
         proxy = new Proxy(own, {
