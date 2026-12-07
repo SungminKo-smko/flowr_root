@@ -674,6 +674,9 @@
                 pr.sphere({ center: [0, 0, 0], radius: 1, color: '#ffffff' });
                 pr.tube({ start: [0, 0, 0], end: [1, 0, 0], radius: 0.1, color: '#ffffff', dash_length: 0.2 });
                 await mvs.loadMVS(pl, bld.getState(), { keepCamera: true, sanityChecks: false });
+                // loadMVS always records a state snapshot (no option to skip it). Left in
+                // place it shows a snapshot bar whose entry restores this warm-up tree.
+                pl.managers.snapshot.clear();
                 const T = {}, tpl = {};
                 pl.state.data.cells.forEach(function (c) {
                     const id = c.transform.transformer.id;
