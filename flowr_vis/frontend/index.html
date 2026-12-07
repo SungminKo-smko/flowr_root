@@ -25,7 +25,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261207-priism20">
+    <link rel="stylesheet" href="/static/style.css?v=20261207-priism22">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -462,28 +462,44 @@
                     </div>
                 </div>
 
-                <!-- Floating 2D structure overlay -->
-                <div id="mol-2d-overlay" class="mol-2d-overlay hidden">
-                    <div class="mol-2d-header">
+                <!-- Floating molecule card. The title bar is the collapse control:
+                     collapsed, it is what stays on screen to bring the card back. -->
+                <section id="mol-2d-overlay" class="mol-2d-overlay hidden" aria-label="Molecule card">
+                    <button type="button" class="mol-2d-header" id="mol-2d-toggle" onclick="toggleMol2DCard()"
+                        aria-expanded="true" aria-controls="mol-2d-body" title="Collapse card">
                         <span class="mol-2d-title" id="mol-2d-name">2D Structure</span>
-                        <div class="mol-2d-tabs">
-                            <button class="mol-2d-tab active" id="tab-structure"
+                        <svg class="mol-2d-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none"
+                            stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                            aria-hidden="true">
+                            <polyline points="2.5 4.5 6 8 9.5 4.5" />
+                        </svg>
+                    </button>
+                    <div class="mol-2d-body" id="mol-2d-body">
+                        <div class="mol-2d-tabs" role="tablist" aria-label="Molecule card view">
+                            <button type="button" class="mol-2d-tab active" id="tab-structure" role="tab"
+                                aria-selected="true" aria-controls="mol-2d-canvas"
                                 onclick="switchMol2DTab('structure')">Structure</button>
-                            <button class="mol-2d-tab" id="tab-interactions"
+                            <button type="button" class="mol-2d-tab" id="tab-interactions" role="tab"
+                                aria-selected="false" aria-controls="mol-2d-interaction"
                                 onclick="switchMol2DTab('interactions')">Interactions</button>
-                            <button class="mol-2d-tab" id="tab-properties"
+                            <button type="button" class="mol-2d-tab" id="tab-properties" role="tab"
+                                aria-selected="false" aria-controls="mol-2d-properties"
                                 onclick="switchMol2DTab('properties')">Properties</button>
                         </div>
-                        <button class="mol-2d-close" onclick="closeMol2DOverlay()" title="Close">✕</button>
+                        <div id="mol-2d-canvas" class="mol-2d-canvas" role="tabpanel"
+                            aria-labelledby="tab-structure"></div>
+                        <div id="mol-2d-interaction" class="mol-2d-canvas hidden" role="tabpanel"
+                            aria-labelledby="tab-interactions"></div>
+                        <div id="mol-2d-properties" class="mol-2d-canvas hidden" role="tabpanel"
+                            aria-labelledby="tab-properties" tabindex="0"></div>
+                        <div id="mol-2d-info" class="mol-2d-info">
+                            <div id="mol-2d-smiles" class="mol-2d-smiles"></div>
+                            <div id="mol-2d-props" class="mol-2d-props"></div>
+                        </div>
                     </div>
-                    <div id="mol-2d-canvas" class="mol-2d-canvas"></div>
-                    <div id="mol-2d-interaction" class="mol-2d-canvas hidden"></div>
-                    <div id="mol-2d-properties" class="mol-2d-canvas hidden"></div>
-                    <div class="mol-2d-info">
-                        <div id="mol-2d-smiles" class="mol-2d-smiles"></div>
-                        <div id="mol-2d-props" class="mol-2d-props"></div>
-                    </div>
-                </div>
+                    <button type="button" class="mol-2d-resize" id="mol-2d-resize"
+                        title="Resize card (drag, or arrow keys)" aria-label="Resize card with the arrow keys"></button>
+                </section>
 
                 <!-- ===== ANALYSIS VIEWS =====
                      Siblings of #viewer3d in the pane's flex column: exactly
@@ -1620,8 +1636,8 @@
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/viewer-adapter.js?v=20261207-priism20"></script>
-    <script src="/static/app.js?v=20261207-priism20"></script>
+    <script src="/static/viewer-adapter.js?v=20261207-priism22"></script>
+    <script src="/static/app.js?v=20261207-priism22"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

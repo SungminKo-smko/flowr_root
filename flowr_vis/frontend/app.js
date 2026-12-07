@@ -335,7 +335,9 @@ let state = {
     _hoveredResidue: null,               // {resi, chain} of hovered protein residue (or null)
     _cachedBindingSiteSerials: null,     // cached result of _getBindingSiteSerials (invalidated on protein/ligand change)
     activeView: 'ref',                   // 'ref' | 'gen' — which ligand is shown full-atom
-    refProperties: null,                 // reference ligand properties from upload
+    // Belongs to the reference, so replacing ligandData can never leave the old values
+    // behind. Null until loaded for a reference that came without (see _loadRefProperties).
+    get refProperties() { return this.ligandData?.ref_properties || null; },
     originalLigand: null,                // original ligand data (before first set-as-reference swap)
 };
 
@@ -986,7 +988,6 @@ function _resetAppState(opts = {}) {
     state.showingInteractions = null;
     state._conformerJobId = null;
     state.activeView = 'ref';
-    state.refProperties = null;
 
     // Active learning state
     state._alFinetuned = false;
@@ -1540,7 +1541,6 @@ async function fetchFromRCSB() {
             if (data.ligand.ref_properties) {
                 populatePropertyFilterPanel(data.ligand.ref_properties);
             }
-            state.refProperties = data.ligand.ref_properties || null;
             _showRefLigandCard();
 
             renderLigand(data.ligand.sdf_data);
@@ -1611,6 +1611,7 @@ async function uploadLigand(input) { // NOSONAR
     const formData = new FormData();
     formData.append('file', file);
 
+    _beginRefChange();
     try {
         let resp, data;
         if (isLBDD && !state.jobId) {
@@ -1721,8 +1722,7 @@ async function uploadLigand(input) { // NOSONAR
             populatePropertyFilterPanel(data.ref_properties);
         }
 
-        // Store ref properties and show the reference ligand card in right panel
-        state.refProperties = data.ref_properties || null;
+        // Show the reference ligand card in right panel
         _showRefLigandCard();
 
         // If pocket-only / scratch mode was previously active, deactivate it
@@ -1783,6 +1783,8 @@ async function uploadLigand(input) { // NOSONAR
             if (e.message && e.message.length < 300) errMsg = e.message;
         }
         showToast(errMsg, 'error');
+    } finally {
+        _endRefChange();
     }
 }
 
@@ -2055,6 +2057,7 @@ function _renderConformerGrid(conformers, jobId) {
 async function _selectConformer(jobId, confIdx, conformers) {
     setBadge('loading', 'Loading conformer…');
 
+    _beginRefChange();
     try {
         const resp = await authFetch(`${API_BASE}/select-conformer/${jobId}`, {
             method: 'POST',
@@ -2065,8 +2068,13 @@ async function _selectConformer(jobId, confIdx, conformers) {
         const data = await resp.json();
 
         // Now the SDF is saved as ligand for this job — update state as if uploaded
+        // The reply has no properties. Another conformer of the same molecule keeps them
+        // (and the user's filter ranges); a different molecule gets its own when this ends.
+        const prev = state.ligandData;
+        if (prev?.smiles_noH && prev.smiles_noH === data.smiles_noH) data.ref_properties = prev.ref_properties;
         state.jobId = data.job_id;
         state.ligandData = data;
+        if (!data.ref_properties) populatePropertyFilterPanel(null);
 
         // Build atom index map for O(1) lookups by idx
         state.ligandData._atomByIdx = new Map();
@@ -2094,6 +2102,7 @@ async function _selectConformer(jobId, confIdx, conformers) {
             document.getElementById('ligand-heavy-atoms').textContent = data.num_heavy_atoms || '';
             document.getElementById('ligand-total-atoms').textContent = data.num_atoms || '';
         }
+        _showRefLigandCard();
 
         document.getElementById('viewer-overlay')?.classList.add('hidden');
         if (data.sdf_data) renderLigand(data.sdf_data);
@@ -2129,6 +2138,8 @@ async function _selectConformer(jobId, confIdx, conformers) {
         console.error(e);
         showToast('Failed to select conformer', 'error');
         setBadge('error', 'Failed');
+    } finally {
+        _endRefChange();
     }
 }
 
@@ -4931,9 +4942,6 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
     }
     document.getElementById('tab-interactions')?.classList.toggle('hidden', state.workflowType === 'lbdd');
 
-    // Reset properties cache so it reloads for new ligand
-    document.getElementById('mol-2d-properties')?.setAttribute('data-loaded', '');
-
     // Clear 3D interactions if showing (will re-show for new ligand if toggled)
     // Only for SBDD — LBDD has no protein so no protein-ligand interactions.
     if (state.showingInteractions) {
@@ -5071,6 +5079,7 @@ async function setOriginalAsReference() {
     const allBtns = document.querySelectorAll('.set-ref-btn');
     allBtns.forEach(b => { b.disabled = true; });
 
+    _beginRefChange();
     try {
         const resp = await authFetch(`${API_BASE}/set-reference/${state.jobId}`, {
             method: 'POST',
@@ -5096,7 +5105,6 @@ async function setOriginalAsReference() {
 
         state.numHeavyAtoms = data.num_heavy_atoms;
         state.refHasExplicitHs = data.has_explicit_hs || false;
-        state.refProperties = data.ref_properties || null;
 
         // Update ligand info card
         document.getElementById('ligand-smiles').textContent = data.smiles_noH || data.smiles || '';
@@ -5154,7 +5162,7 @@ async function setOriginalAsReference() {
         if (autoModes.includes(state.genMode)) fetchAndHighlightInpaintingMask(state.genMode);
 
         const refSmiles = document.getElementById('ligand-smiles')?.textContent || '';
-        if (refSmiles) showMol2D(refSmiles, '', state.refProperties);
+        if (refSmiles) _showRefMol2D(refSmiles);
 
         _syncSidebarLock();
         showToast('Original ligand restored as reference', 'success');
@@ -5162,6 +5170,7 @@ async function setOriginalAsReference() {
         console.error('Failed to restore original as reference:', e);
         showToast('Failed to restore original ligand', 'error');
     } finally {
+        _endRefChange();
         allBtns.forEach(b => { b.disabled = false; });
     }
 }
@@ -5218,7 +5227,7 @@ function showReferenceLigandView(opts = {}) {
     // Update 2D overlay: show reference SMILES
     const refSmiles = document.getElementById('ligand-smiles')?.textContent || '';
     if (refSmiles && !quiet) {
-        showMol2D(refSmiles, '', state.refProperties);
+        _showRefMol2D(refSmiles);
     } else {
         closeMol2DOverlay();
     }
@@ -5310,6 +5319,7 @@ async function setAsReference(idx) { // NOSONAR
     const allBtns = document.querySelectorAll('.set-ref-btn');
     allBtns.forEach(b => { b.disabled = true; });
 
+    _beginRefChange();
     try {
         const resp = await authFetch(`${API_BASE}/set-reference/${state.jobId}`, {
             method: 'POST',
@@ -5340,7 +5350,6 @@ async function setAsReference(idx) { // NOSONAR
 
         state.numHeavyAtoms = data.num_heavy_atoms;
         state.refHasExplicitHs = data.has_explicit_hs || false;
-        state.refProperties = data.ref_properties || null;
 
         // Update ligand info card
         document.getElementById('ligand-smiles').textContent = data.smiles_noH || data.smiles || '';
@@ -5410,7 +5419,7 @@ async function setAsReference(idx) { // NOSONAR
         // Update 2D overlay
         const refSmiles = document.getElementById('ligand-smiles')?.textContent || '';
         if (refSmiles) {
-            showMol2D(refSmiles, '', state.refProperties);
+            _showRefMol2D(refSmiles);
         }
 
         // Unlock sidebar
@@ -5429,6 +5438,7 @@ async function setAsReference(idx) { // NOSONAR
         }
         showToast(errMsg, 'error');
     } finally {
+        _endRefChange();
         allBtns.forEach(b => { b.disabled = false; });
     }
 }
@@ -5594,16 +5604,17 @@ function initPropertyFilterToggle() {
 
 /**
  * Populate the property filter panel with reference-based default ranges.
- * Called after ligand upload when ref_properties are available.
+ * Called whenever the reference changes; without properties the panel is emptied,
+ * because ranges around another molecule would be misleading.
  */
 function populatePropertyFilterPanel(refProps) {
-    state.refProperties = refProps || {};
     const list = document.getElementById('property-filter-list');
     if (!list) return;
     list.innerHTML = '';
+    if (!refProps) return;
 
     for (const def of PROPERTY_DEFS) {
-        const refVal = refProps[def.name];
+        const refVal = _fin(refProps[def.name]);   // may come from a session file
         // Compute default ±20% range
         let defaultMin, defaultMax;
         if (refVal == null) {
@@ -6450,15 +6461,20 @@ function smilesWithoutH(smiles) {
 // 2D molecule structure overlay (using RDKit.js client-side rendering)
 // =========================================================================
 
-/** @param {string} [sdf]  3D pose for the Interactions tab; default: the reference ligand */
+/**
+ * Put one ligand in the card. Everything the card shows comes from these arguments, so
+ * no tab can describe another molecule.
+ * @param {string} [sdf]  3D pose for the Interactions tab; default: the reference ligand
+ */
 function showMol2D(smiles, name, properties, sdf = state.ligandData?.sdf_data) { // NOSONAR
     _mol2DSdf = sdf || '';
+    _mol2DRef = null;
     _resetInteractionDiagram();
+    _renderMol2DProperties(properties);
 
     const overlay = document.getElementById('mol-2d-overlay');
     const canvas = document.getElementById('mol-2d-canvas');
     const smilesEl = document.getElementById('mol-2d-smiles');
-    const propsEl = document.getElementById('mol-2d-props');
     const nameEl = document.getElementById('mol-2d-name');
     if (!overlay || !canvas) return;
 
@@ -6482,7 +6498,7 @@ function showMol2D(smiles, name, properties, sdf = state.ligandData?.sdf_data) {
         try {
             mol = RDKitModule.get_mol(smiles);
             if (mol) {
-                const svg = mol.get_svg_with_highlights(JSON.stringify({ width: 380, height: 260 }));
+                const svg = mol.get_svg_with_highlights(JSON.stringify({ width: 246, height: 145, minFontSize: 10 }));
                 canvas.innerHTML = svg;
             } else {
                 canvas.innerHTML = '<span class="muted-text">Invalid molecule</span>';
@@ -6498,22 +6514,24 @@ function showMol2D(smiles, name, properties, sdf = state.ligandData?.sdf_data) {
     }
 
     // SMILES — always without explicit Hs
-    if (smilesEl) smilesEl.textContent = smilesWithoutH(smiles);
+    if (smilesEl) smilesEl.title = smilesEl.textContent = smilesWithoutH(smiles);
+}
 
-    // Properties (support both worker aliases and canonical RDKit names)
-    if (propsEl && properties) {
-        const mw = properties.mol_weight ?? properties.MolWt ?? '–';
-        const tpsa = properties.tpsa ?? properties.TPSA ?? '–';
-        const logp = properties.logp ?? properties.LogP ?? '–';
-        propsEl.innerHTML = `<span>MW ${escapeHtml(String(mw))}</span><span>TPSA ${escapeHtml(String(tpsa))}</span><span>logP ${escapeHtml(String(logp))}</span>`;
-    } else if (propsEl) {
-        propsEl.innerHTML = '';
-    }
+/** Put the current reference in the card. Its properties may still be on their way. */
+function _showRefMol2D(smiles) {
+    showMol2D(smiles, 'Reference ligand', state.refProperties);
+    _mol2DRef = state.ligandData;
+    _refreshRefProperties();
+    _loadRefProperties();
 }
 
 function _fallbackServerRender(smiles, container) {
+    // A fresh element per call: a late reply lands in one the card has already dropped.
+    const card = container;
+    container = document.createElement('div');
     container.innerHTML = '<span class="muted-text">Loading…</span>';
-    authFetch(`${API_BASE}/mol-image?smiles=${encodeURIComponent(smiles)}&width=380&height=260`)
+    card.replaceChildren(container);
+    authFetch(`${API_BASE}/mol-image?smiles=${encodeURIComponent(smiles)}&width=246&height=145`)
         .then(resp => {
             if (!resp.ok) throw new Error('Failed');
             return resp.text();
@@ -6522,53 +6540,78 @@ function _fallbackServerRender(smiles, container) {
         .catch(() => { container.innerHTML = '<span class="muted-text">Could not render</span>'; });
 }
 
+/** Hide the card because its ligand is gone or off stage. The user's own control is the title bar. */
 function closeMol2DOverlay() {
     const overlay = document.getElementById('mol-2d-overlay');
     if (overlay) overlay.classList.add('hidden');
     _resetInteractionDiagram();
 }
 
+/**
+ * Collapse the card to its title bar, or expand it. Only the user does this: showMol2D
+ * never touches it, so a collapsed card stays collapsed while results are clicked through.
+ */
+function toggleMol2DCard() {
+    const collapsed = document.getElementById('mol-2d-overlay').classList.toggle('collapsed');
+    const btn = document.getElementById('mol-2d-toggle');
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.title = collapsed ? 'Expand card' : 'Collapse card';
+}
+
+/** Top-left grip: drag or arrow keys. The card is anchored bottom right, and CSS clamps the size. */
+function initMol2DResize() {
+    const overlay = document.getElementById('mol-2d-overlay');
+    const grip = document.getElementById('mol-2d-resize');
+    if (!overlay || !grip) return;
+
+    const setSize = (w, h) => {
+        // The diagram keeps its own size, so enlarging it leaves the other tabs compact.
+        const p = overlay.classList.contains('interactions-active') ? '--diagram' : '--card';
+        overlay.style.setProperty(`${p}-w`, `${w}px`);
+        overlay.style.setProperty(`${p}-h`, `${h}px`);
+    };
+    let from = null;
+    grip.addEventListener('pointerdown', (e) => {
+        from = { x: e.clientX, y: e.clientY, w: overlay.offsetWidth, h: overlay.offsetHeight };
+        grip.setPointerCapture(e.pointerId);
+    });
+    grip.addEventListener('pointermove', (e) => {
+        if (from) setSize(from.w + from.x - e.clientX, from.h + from.y - e.clientY);
+    });
+    grip.addEventListener('lostpointercapture', () => { from = null; });
+    grip.addEventListener('keydown', (e) => {
+        const d = { ArrowLeft: [20, 0], ArrowRight: [-20, 0], ArrowUp: [0, 20], ArrowDown: [0, -20] }[e.key];
+        if (!d) return;
+        e.preventDefault();
+        setSize(overlay.offsetWidth + d[0], overlay.offsetHeight + d[1]);
+    });
+}
+initMol2DResize();
+
 // =========================================================================
 // 2D Overlay Tab Switching (Structure / Interactions / Properties)
 // =========================================================================
 
+const _MOL2D_PANES = { structure: 'mol-2d-canvas', interactions: 'mol-2d-interaction', properties: 'mol-2d-properties' };
+
 function switchMol2DTab(tab) {
-    const structureCanvas = document.getElementById('mol-2d-canvas');
-    const interactionCanvas = document.getElementById('mol-2d-interaction');
-    const propertiesCanvas = document.getElementById('mol-2d-properties');
-    const tabStructure = document.getElementById('tab-structure');
-    const tabInteractions = document.getElementById('tab-interactions');
-    const tabProperties = document.getElementById('tab-properties');
-    const overlay = document.getElementById('mol-2d-overlay');
-
-    // Hide all canvases, deactivate all tabs
-    structureCanvas.classList.add('hidden');
-    interactionCanvas.classList.add('hidden');
-    if (propertiesCanvas) propertiesCanvas.classList.add('hidden');
-    tabStructure.classList.remove('active');
-    tabInteractions.classList.remove('active');
-    if (tabProperties) tabProperties.classList.remove('active');
-    if (overlay) overlay.classList.remove('interactions-active', 'properties-active');
-
-    if (tab === 'structure') {
-        structureCanvas.classList.remove('hidden');
-        tabStructure.classList.add('active');
-    } else if (tab === 'interactions') {
-        interactionCanvas.classList.remove('hidden');
-        tabInteractions.classList.add('active');
-        if (overlay) overlay.classList.add('interactions-active');
-        _loadInteractionDiagram();
-    } else if (tab === 'properties') {
-        if (propertiesCanvas) propertiesCanvas.classList.remove('hidden');
-        if (tabProperties) tabProperties.classList.add('active');
-        if (overlay) overlay.classList.add('properties-active');
-        _loadLigandProperties();
+    for (const [key, pane] of Object.entries(_MOL2D_PANES)) {
+        const on = key === tab;
+        document.getElementById(pane).classList.toggle('hidden', !on);
+        const btn = document.getElementById(`tab-${key}`);
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', String(on));
     }
+    document.getElementById('mol-2d-info').classList.toggle('hidden', tab !== 'structure');
+    document.getElementById('mol-2d-overlay').classList.toggle('interactions-active', tab === 'interactions');
+    if (tab === 'interactions') _loadInteractionDiagram();
+    if (tab === 'properties' && _mol2DRef) _loadRefProperties();   // tries again after a failure
 }
 
 // SDF of the ligand in the 2D card, set by showMol2D. It is sent to the server as is:
 // result indices go stale as soon as a new run starts or the list is ranked.
 let _mol2DSdf = '';
+let _mol2DRef = null;      // state.ligandData while the card shows the reference, else null
 let _diagramAbort = null;  // AbortController of the request in flight
 let _diagramUrl = null;    // blob URL behind both <img> elements
 
@@ -6652,7 +6695,7 @@ function _showInteractionDiagram(svg) {
         const big = document.getElementById('diagram-modal-img');
         big.src = _diagramUrl;
         big.alt = img.alt;
-        const name = document.getElementById('mol-2d-name')?.textContent || 'Reference ligand';
+        const name = document.getElementById('mol-2d-name').textContent;
         document.getElementById('diagram-modal-title').textContent = `Interactions: ${name}`;
         openModal('diagram-modal');
         document.getElementById('diagram-modal')._returnFocus = button;
@@ -6829,7 +6872,8 @@ function _restoreLigandUI(ligand, jobId) {
         }
     });
 
-    state.refProperties = ligand.refProperties || null;
+    populatePropertyFilterPanel(state.refProperties);
+    _loadRefProperties();
 
     document.getElementById('ligand-placeholder')?.classList.add('hidden');
     document.getElementById('ligand-success')?.classList.remove('hidden');
@@ -9558,6 +9602,8 @@ const _PROP_DISPLAY_NAMES = {
     BertzCT: 'Bertz CT',
 };
 
+const _PHYSICAL_PROPS = ['MolWt', 'LogP', 'FractionCSP3', 'TPSA'];
+
 function _propDisplayName(name) {
     if (_PROP_DISPLAY_NAMES[name]) return _PROP_DISPLAY_NAMES[name];
     // Fallback: smart camelCase splitting that keeps consecutive caps together
@@ -9567,70 +9613,117 @@ function _propDisplayName(name) {
         .trim();
 }
 
-async function _loadLigandProperties() {
-    const container = document.getElementById('mol-2d-properties');
-    if (!container || !state.jobId) return;
-    if (container.dataset.loaded === 'true') return;
+// ── Properties of a reference that came without them ──
+// Uploads and "Set as Reference" return them. A conformer made from SMILES does not, and
+// neither do sessions saved from one, so those ask the server for its current reference.
 
-    const ligIdx = state.activeResultIdx >= 0 ? state.activeResultIdx : -1;
-    container.innerHTML = '<span class="muted-text">Loading properties…</span>';
+let _refLoad = null;     // { ligand, jobId, abort, error } of the request under way or failed
+let _refChanges = 0;     // requests under way that replace the server's reference
 
+/** Call around every request that replaces the server's reference: until it is
+    settled, "the current reference" may mean another molecule there than here. */
+function _beginRefChange() {
+    _refChanges++;
+    _refLoad?.abort.abort();
+    _refLoad = null;
+}
+
+function _endRefChange() {
+    _refChanges--;
+    _loadRefProperties();
+}
+
+/** Fetch the reference's properties if it has none and no request is under way. */
+async function _loadRefProperties() {
+    const ligand = state.ligandData;
+    const jobId = state.jobId;
+    if (!ligand || !jobId || ligand.ref_properties || _refChanges > 0) return;
+    if (_refLoad?.ligand === ligand && _refLoad.jobId === jobId && !_refLoad.error) return;
+
+    _refLoad?.abort.abort();
+    const load = _refLoad = { ligand, jobId, abort: new AbortController(), error: null };
+    const isCurrent = () => _refLoad === load && state.ligandData === ligand && state.jobId === jobId;
+    _refreshRefProperties();
     try {
-        const resp = await authFetch(`${API_BASE}/ligand-properties/${state.jobId}/${ligIdx}`);
-        if (!resp.ok) throw new Error(await resp.text());
-        const data = await resp.json();
-
-        const props = data.properties || {};
-        const propNames = data.property_names || Object.keys(props);
-
-        // Separate into groups
-        const physicalProps = ['MolWt', 'LogP', 'FractionCSP3', 'TPSA'];
-        const structuralProps = propNames.filter(p => !physicalProps.includes(p) && p !== 'NumAlerts');
-        const alertProps = propNames.filter(p => p === 'NumAlerts');
-
-        let html = '<div class="prop-table-container">';
-        html += '<table class="prop-table">';
-
-        // Physical Properties group
-        html += '<tr class="prop-group-header"><td colspan="2">Physical Properties</td></tr>';
-        physicalProps.forEach(name => {
-            if (props[name] !== undefined) {
-                const displayName = _propDisplayName(name);
-                const val = typeof props[name] === 'number' ? props[name].toFixed(3) : props[name];
-                html += `<tr><td class="prop-name">${escapeHtml(displayName)}</td><td class="prop-value">${val ?? '–'}</td></tr>`;
-            }
-        });
-
-        // Structural Properties group
-        html += '<tr class="prop-group-header"><td colspan="2">Structural Properties</td></tr>';
-        structuralProps.forEach(name => {
-            if (props[name] !== undefined) {
-                const displayName = _propDisplayName(name);
-                const val = props[name];
-                html += `<tr><td class="prop-name">${escapeHtml(displayName)}</td><td class="prop-value">${val ?? '–'}</td></tr>`;
-            }
-        });
-
-        // Alerts group
-        if (alertProps.length > 0) {
-            html += '<tr class="prop-group-header"><td colspan="2">Alerts</td></tr>';
-            alertProps.forEach(name => {
-                if (props[name] !== undefined) {
-                    const displayName = _propDisplayName(name);
-                    const val = props[name];
-                    const cls = val > 0 ? 'prop-value prop-alert' : 'prop-value';
-                    html += `<tr><td class="prop-name">${escapeHtml(displayName)}</td><td class="${cls}">${val ?? '–'}</td></tr>`;
-                }
-            });
+        const resp = await authFetch(`${API_BASE}/ligand-properties/${jobId}/-1`, { signal: load.abort.signal });
+        const body = await resp.json().catch(() => ({}));
+        if (!isCurrent()) return;
+        if (!resp.ok || !body.properties) {
+            throw new Error(typeof body.detail === 'string' ? body.detail : `Server error (${resp.status})`);
         }
-
-        html += '</table></div>';
-        container.innerHTML = html;
-        container.dataset.loaded = 'true';
+        if (!_isSameMolecule(ligand, body.properties)) throw new Error('The server has a different reference ligand.');
+        ligand.ref_properties = body.properties;
+        _refLoad = null;
+        populatePropertyFilterPanel(body.properties);
     } catch (e) {
-        console.debug('Property load failed:', e.message);
-        container.innerHTML = '<span class="muted-text">Could not load properties</span>';
+        if (!isCurrent()) return;
+        load.error = e.message;
     }
+    _refreshRefProperties();
+}
+
+/** The reply names no molecule. If an earlier change reached the server but its reply was
+    lost, the two sides disagree; size and weight catch that. */
+function _isSameMolecule(ligand, props) {
+    if (props.NumHeavyAtoms !== ligand.num_heavy_atoms) return false;
+    let mol = null;
+    try {
+        mol = RDKitModule?.get_mol(ligand.smiles_noH || ligand.smiles);
+        return !mol || Math.abs(JSON.parse(mol.get_descriptors()).amw - props.MolWt) < 0.1;
+    } catch (e) {
+        console.debug('Reference check skipped:', e.message);
+        return true;
+    } finally {
+        mol?.delete();
+    }
+}
+
+/** Redraw the reference's values where they are on screen: its result card and the molecule card. */
+function _refreshRefProperties() {
+    const cells = document.getElementById('ref-card-props');
+    if (cells) cells.innerHTML = _propsHtml(_ligandFields(state.refProperties).cells);
+    if (_mol2DRef && _mol2DRef === state.ligandData) {
+        const error = _refLoad?.error;
+        _renderMol2DProperties(state.refProperties, error ? `Could not load properties. ${error}` : 'Loading properties…', !!error);
+    }
+}
+
+/**
+ * Fill the Properties tab and the summary line from the property dict of the ligand in
+ * the card. Never looked up by result index: an index stops naming the same ligand once
+ * a run starts or the list is ranked.
+ */
+function _renderMol2DProperties(properties, emptyText = 'No properties stored for this ligand', isError = false) {
+    const container = document.getElementById('mol-2d-properties');
+    if (!container) return;
+
+    // Both worker aliases and canonical RDKit names
+    const summary = properties ? [
+        ['MW', properties.mol_weight ?? properties.MolWt],
+        ['TPSA', properties.tpsa ?? properties.TPSA],
+        ['logP', properties.logp ?? properties.LogP],
+    ] : [];
+    document.getElementById('mol-2d-props').innerHTML =
+        summary.map(([k, v]) => `<span>${k} ${escapeHtml(v ?? '–')}</span>`).join('');
+
+    const row = (name) => {
+        const v = properties?.[name];
+        if (v === undefined) return '';
+        const cont = _PHYSICAL_PROPS.includes(name) && typeof v === 'number';
+        const cls = name === 'NumAlerts' && v > 0 ? 'prop-value prop-alert' : 'prop-value';
+        return `<tr><td class="prop-name">${escapeHtml(_propDisplayName(name))}</td>`
+            + `<td class="${cls}">${escapeHtml(cont ? v.toFixed(3) : v ?? '–')}</td></tr>`;
+    };
+    const group = (title, names) => {
+        const rows = names.map(row).join('');
+        return rows && `<tr class="prop-group-header"><td colspan="2">${title}</td></tr>${rows}`;
+    };
+    const html = group('Physical Properties', _PHYSICAL_PROPS)
+        + group('Structural Properties', PROPERTY_DEFS.map(d => d.name).filter(n => !_PHYSICAL_PROPS.includes(n)))
+        + group('Alerts', ['NumAlerts']);
+    container.innerHTML = html
+        ? `<table class="prop-table">${html}</table>`
+        : `<p class="diagram-message${isError ? ' is-error' : ''}">${escapeHtml(emptyText)}</p>`;
 }
 
 // Drag-over visual effects

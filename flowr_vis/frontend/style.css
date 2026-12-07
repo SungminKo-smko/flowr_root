@@ -2554,33 +2554,55 @@ body {
     font-size: var(--text-sm);
 }
 
+/* Compact, in the corner farthest from the axes (bottom left) and from Mol*'s
+   button column (top right). Percentages refer to the viewer pane, so the card
+   follows the pane when it resizes; the upper limits keep a card the user has
+   enlarged clear of the axes (120px) and of the pane header plus button
+   column (396px). --card-* / --diagram-* are set by the resize grip. */
 .mol-2d-overlay {
+    --card-right: 12px;
+    --card-max-w: calc(100% - 120px);
+    --card-max-h: calc(100% - 396px);
     position: absolute;
-    bottom: 16px;
-    right: 16px;
-    width: min(420px, calc(100% - 32px));
+    bottom: 12px;
+    right: var(--card-right);
+    width: clamp(250px, var(--card-w, 260px), var(--card-max-w));
+    height: clamp(160px, var(--card-h, 250px), var(--card-max-h));
     background: var(--surface);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     z-index: 15;
     overflow: hidden;
     animation: mol2dIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    resize: both;
-    min-width: 300px;
-    min-height: 280px;
-    /* Relative to the viewer (this overlay's positioned ancestor), so it never
-       spills past a narrow viewer column. */
-    max-width: calc(100% - 32px);
-    max-height: 80vh;
     display: flex;
     flex-direction: column;
     will-change: opacity;
 }
 
-/* Expanded size when showing interaction diagrams */
+/* The diagram needs more room even as a preview. Under half the pane each way,
+   so it stays off the centre, where the ligand is, unless the pane is so narrow
+   that the 250px minimum (tabs and summary unclipped) takes over. */
 .mol-2d-overlay.interactions-active {
-    width: 720px;
-    min-height: 560px;
+    width: clamp(250px, var(--diagram-w, min(46%, 400px)), var(--card-max-w));
+    height: clamp(160px, var(--diagram-h, min(42%, 340px)), var(--card-max-h));
+}
+
+/* A short pane has no room below the button column, so the card sits beside it. */
+@media (max-width: 1024px), (max-height: 760px) {
+    .mol-2d-overlay {
+        --card-right: 52px;
+        --card-max-w: calc(100% - 160px);
+        --card-max-h: calc(100% - 108px);
+    }
+}
+
+.mol-2d-overlay.collapsed {
+    width: auto;
+    height: auto;
+}
+
+.mol-2d-overlay.collapsed>:not(.mol-2d-header) {
+    display: none;
 }
 
 @keyframes mol2dIn {
@@ -2597,66 +2619,81 @@ body {
 
 .mol-2d-header {
     display: flex;
+    flex: 0 0 auto;
     justify-content: space-between;
     align-items: center;
-    padding: var(--space-2-5) var(--space-3-5);
-    border-bottom: 1px solid var(--line);
+    gap: var(--space-3);
+    width: 100%;
+    min-height: 30px;
+    padding: 0 var(--space-3);
+    border: none;
     background: var(--ground);
-    gap: var(--space-2);
+    color: var(--ink-2);
+    cursor: pointer;
+}
+
+.mol-2d-header:hover {
+    color: var(--ink);
+}
+
+/* Inset: the card clips whatever is drawn outside it. */
+.mol-2d-overlay :focus-visible {
+    outline-offset: -2px;
 }
 
 .mol-2d-title {
-    font-size: var(--text-base);
+    font-family: var(--font-ui);
+    font-size: var(--text-sm);
     font-weight: var(--weight-semibold);
-    color: var(--ink-2);
     font-stretch: var(--stretch-label);
     letter-spacing: 0.5px;
     text-transform: uppercase;
+    white-space: nowrap;
 }
 
-.mol-2d-close {
-    background: none;
+.mol-2d-chevron {
+    flex: 0 0 auto;
+}
+
+.mol-2d-overlay.collapsed .mol-2d-chevron {
+    transform: rotate(180deg);
+}
+
+.mol-2d-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    border-top: 1px solid var(--line);
+}
+
+.mol-2d-resize {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 12px;
+    height: 12px;
+    padding: 0;
     border: none;
-    color: var(--ink-2);
-    cursor: pointer;
-    font-size: var(--text-2xl);
-    line-height: var(--leading-none);
-    padding: var(--space-0-5) var(--space-1-5);
-    border-radius: var(--radius);
-    transition: all 0.15s;
-}
-
-.mol-2d-close:hover {
-    background: var(--ground);
-    color: var(--ink);
+    background: linear-gradient(135deg, transparent 4px, var(--ink-3) 4px 5px, transparent 5px 7px, var(--ink-3) 7px 8px, transparent 8px);
+    cursor: nwse-resize;
+    touch-action: none;
 }
 
 .mol-2d-canvas {
     display: flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
-    padding: var(--space-3);
-    min-height: 260px;
+    padding: var(--space-1-5);
+    min-height: 0;
     background: var(--surface);
     overflow: auto;
 }
 
 .mol-2d-canvas svg {
-    max-width: 100%;
-    height: auto;
-    min-height: 200px;
-}
-
-/* Interaction tab: make canvas fill available space */
-.mol-2d-overlay.interactions-active .mol-2d-canvas {
-    min-height: 450px;
-    flex: 1;
-}
-
-.mol-2d-overlay.interactions-active .mol-2d-canvas svg {
     width: 100%;
     height: 100%;
-    min-height: 400px;
 }
 
 /* The diagram is an <img>, so nothing inside the SVG can run or restyle the
@@ -2674,7 +2711,7 @@ body {
 
 .diagram-open img {
     width: 100%;
-    max-height: 56vh;
+    height: 100%;
     object-fit: contain;
 }
 
@@ -2722,35 +2759,27 @@ body {
 }
 
 .mol-2d-info {
-    padding: var(--space-2) var(--space-3-5) var(--space-3);
+    flex: 0 0 auto;
+    padding: var(--space-1-5) var(--space-3);
     border-top: 1px solid var(--line);
+    font-family: var(--font-data);
+    font-size: var(--text-2xs);
+    color: var(--ink-2);
 }
 
+/* One line; the tooltip has the rest, and selecting it copies all of it. */
 .mol-2d-smiles {
-    font-family: var(--font-data);
-    font-size: var(--text-xs);
-    color: var(--ink-2);
-    word-break: break-all;
-    line-height: var(--leading-snug);
-    margin-bottom: var(--space-1-5);
-    max-height: 60px;
-    overflow-y: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .mol-2d-props {
     display: flex;
-    gap: var(--space-1-5);
     flex-wrap: wrap;
-}
-
-.mol-2d-props span {
-    font-family: var(--font-data);
-    font-size: var(--text-sm);
-    color: var(--ink-2);
-    background: var(--surface);
-    padding: var(--space-0-5) var(--space-2);
-    border-radius: 3px;
-    border: 1px solid var(--line);
+    justify-content: space-between;
+    column-gap: var(--space-2);
+    white-space: nowrap;
 }
 
 /* The drag handles that used to sit between the three columns are gone: with
@@ -4705,14 +4734,16 @@ button.result-card {
 /* ===== 2D OVERLAY TABS ===== */
 .mol-2d-tabs {
     display: flex;
+    flex: 0 0 auto;
     gap: var(--space-0-5);
+    padding: var(--space-1) var(--space-1-5) 0;
 }
 
 .mol-2d-tab {
     background: none;
     border: none;
-    padding: var(--space-1) var(--space-2-5);
-    font-size: var(--text-sm);
+    padding: var(--space-1) var(--space-2);
+    font-size: var(--text-xs);
     font-family: var(--font-ui);
     font-weight: var(--weight-medium);
     color: var(--ink-2);
@@ -5064,16 +5095,14 @@ button.result-card {
 }
 
 /* ===== Properties Panel (2D Overlay Tab) ===== */
-.prop-table-container {
-    padding: var(--space-2) var(--space-1);
-    max-height: 340px;
-    overflow-y: auto;
-}
-
 .prop-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: var(--text-base);
+    font-size: var(--text-xs);
+}
+
+.prop-table tr:not(.prop-group-header) td {
+    padding-block: var(--space-1);
 }
 
 .prop-table tr {
@@ -5085,8 +5114,8 @@ button.result-card {
 }
 
 .prop-group-header td {
-    padding: var(--space-2) var(--space-1-5) var(--space-1);
-    font-size: var(--text-sm);
+    padding: var(--space-1-5) var(--space-1-5) var(--space-1);
+    font-size: var(--text-2xs);
     font-weight: var(--weight-bold);
     font-stretch: var(--stretch-label);
     text-transform: uppercase;
@@ -5116,20 +5145,9 @@ button.result-card {
     font-weight: var(--weight-semibold);
 }
 
-/* Properties-active overlay — wider to fit table */
-.mol-2d-overlay.properties-active {
-    min-width: 340px;
-}
-
-/* Properties tab: override flex centering so the table stretches full-width */
+/* Properties tab: the pane scrolls, the card keeps its size. */
 #mol-2d-properties {
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-}
-
-#mol-2d-properties .prop-table-container {
-    width: 100%;
+    align-items: flex-start;
 }
 
 /* ===== Responsive: Modals ===== */
