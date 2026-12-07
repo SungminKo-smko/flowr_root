@@ -2659,6 +2659,68 @@ body {
     min-height: 400px;
 }
 
+/* The diagram is an <img>, so nothing inside the SVG can run or restyle the
+   page. The whole picture is the button that enlarges it. */
+.diagram-open {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
+    position: relative;
+}
+
+.diagram-open img {
+    width: 100%;
+    max-height: 56vh;
+    object-fit: contain;
+}
+
+.diagram-open-hint {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: var(--space-0-5) var(--space-2);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--ink-2);
+    font-family: var(--font-ui);
+    font-size: var(--text-xs);
+}
+
+.diagram-open:hover .diagram-open-hint,
+.diagram-open:focus-visible .diagram-open-hint {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.diagram-message {
+    max-width: 42ch;
+    text-align: center;
+    color: var(--ink-2);
+    font-size: var(--text-base);
+    line-height: var(--leading-normal);
+}
+
+.diagram-message.is-error {
+    color: var(--danger);
+}
+
+.diagram-modal-body {
+    display: flex;
+    justify-content: center;
+    min-height: 0;
+}
+
+.diagram-modal-body img {
+    width: 100%;
+    height: calc(92vh - 120px);
+    object-fit: contain;
+}
+
 .mol-2d-info {
     padding: var(--space-2) var(--space-3-5) var(--space-3);
     border-top: 1px solid var(--line);

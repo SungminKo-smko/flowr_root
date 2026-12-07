@@ -259,10 +259,17 @@ generation works but takes minutes rather than seconds.
 | `FLOWR_CKPTS_DIR` | `<project root>/ckpts` | Root of the checkpoint tree; only its `sbdd/` and `lbdd/` subdirectories are listed |
 | `FLOWR_SERVER_URL` | `http://localhost:<port>` | Address the worker uses to download uploaded files from the frontend |
 
-## Optional: OpenEye 2D Interaction Diagrams
+## 2D Interaction Diagrams
 
-If you have an OpenEye license, the frontend can render 2D protein–ligand
-interaction diagrams. Place the license file at one of:
+The **Interactions** tab of the molecule card draws a 2D protein–ligand diagram with
+ProLIF and RDKit (`interaction_diagram.py`; its docstring lists the known limits).
+Each H-bond shows its donor–acceptor distance and donor–H···acceptor angle; the limits are
+`HBOND_MAX_DISTANCE` (3.5 Å) and `HBOND_MIN_ANGLE` (115°). `~` marks an angle whose hydrogen
+is not in the file: it is the best angle that hydrogen can reach. Hydrophobic contacts are
+green curves along the ligand atoms that are touched, with the residue names beside them.
+
+If you have an OpenEye license, OpenEye draws the diagram instead. Place the license
+file at one of:
 
 - `flowr_vis/tools/oe_license.txt`
 - `oe_license.txt` (project root)
@@ -276,6 +283,7 @@ flowr_vis/
 ├── server.py              # Frontend FastAPI server (CPU-only)
 ├── worker.py              # GPU worker FastAPI server
 ├── chem_utils.py          # Shared chemistry utilities
+├── interaction_diagram.py # 2D interaction diagram (ProLIF + RDKit)
 ├── oe_conformer.py        # OpenEye conformer/alignment helpers (optional)
 ├── run_local.sh           # Launch both locally
 ├── run_server.sh          # Launch frontend only

@@ -25,7 +25,7 @@
         href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
-    <link rel="stylesheet" href="/static/style.css?v=20261207-priism18">
+    <link rel="stylesheet" href="/static/style.css?v=20261207-priism20">
     <link rel="icon" type="image/svg+xml"
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='3' fill='%232F45D3'/%3E%3Cpath d='M9 22V6h6a4 4 0 0 1 0 8H9' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3C/svg%3E">
 </head>
@@ -1603,12 +1603,25 @@
         </div>
     </div>
 
+    <!-- Enlarged 2D interaction diagram (opened from the molecule card) -->
+    <div id="diagram-modal" class="modal-overlay hidden" role="dialog" aria-modal="true"
+        aria-labelledby="diagram-modal-title" onclick="onModalOverlayClick(event, 'diagram-modal')">
+        <div class="modal-content modal-xl">
+            <div class="modal-header">
+                <h3 class="modal-title" id="diagram-modal-title">Interactions</h3>
+                <button class="modal-close" id="diagram-modal-close" onclick="closeModal('diagram-modal')"
+                    title="Close" aria-label="Close">✕</button>
+            </div>
+            <div class="modal-body diagram-modal-body"><img id="diagram-modal-img" alt=""></div>
+        </div>
+    </div>
+
     <!-- The chemical-space, property-space and affinity views are no longer
          modals: they are sub-tabs of the viewer pane, above. -->
 
     <!-- ===== JAVASCRIPT ===== -->
-    <script src="/static/viewer-adapter.js?v=20261207-priism18"></script>
-    <script src="/static/app.js?v=20261207-priism18"></script>
+    <script src="/static/viewer-adapter.js?v=20261207-priism20"></script>
+    <script src="/static/app.js?v=20261207-priism20"></script>
     <script>
         (function () {
             var protArea = document.getElementById('protein-upload-area');

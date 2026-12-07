@@ -121,7 +121,7 @@ if "OE_LICENSE" not in os.environ:
             break
 
 # ---------------------------------------------------------------------------
-# OpenEye imports (optional – for 2D interaction diagrams)
+# OpenEye imports (optional – preferred over ProLIF for 2D interaction diagrams)
 # ---------------------------------------------------------------------------
 OPENEYE_AVAILABLE = False
 try:
@@ -133,11 +133,11 @@ try:
     else:
         logging.warning(
             "OpenEye is installed but no valid license was found. "
-            "Set the OE_LICENSE environment variable to enable "
-            "2D interaction diagrams."
+            "2D interaction diagrams will use ProLIF. Set the OE_LICENSE "
+            "environment variable to use OpenEye instead."
         )
 except ImportError:
-    logging.warning("OpenEye not available – 2D interaction diagrams disabled.")
+    logging.info("OpenEye not available – 2D interaction diagrams use ProLIF.")
 
 # ---------------------------------------------------------------------------
 # SciPy (optional – for fast pairwise distances)
@@ -4243,51 +4243,111 @@ def _generate_interaction_svg_oe(
     return svg
 
 
-@app.get("/interaction-diagram/{job_id}")
-async def interaction_diagram(job_id: str, request: Request, ligand_idx: int = -1):
-    if not OPENEYE_AVAILABLE:
-        raise HTTPException(
-            501,
-            "OpenEye not available. Install openeye-toolkits and set the "
-            "OE_LICENSE environment variable to a valid license file for "
-            "2D interaction diagrams.",
-        )
+class InteractionDiagramRequest(BaseModel):
+    sdf_data: str = Field(..., min_length=1, max_length=500_000)
 
+
+def _prolif_interaction_diagram(
+    protein_path: str, ligand_path: Optional[str], sdf_data: Optional[str]
+) -> Response:
+    """Diagram without OpenEye. Blocking: call through ``_run_cpu``."""
+    from interaction_diagram import DiagramError, render_interaction_diagram
+
+    try:
+        if sdf_data is not None:
+            mol = Chem.MolFromMolBlock(sdf_data, removeHs=False)
+        else:
+            mol = _read_ligand_mol(ligand_path)
+        if mol is None:
+            raise HTTPException(400, _ERR_CANNOT_PARSE_LIGAND)
+        svg = render_interaction_diagram(protein_path, mol)
+    except HTTPException:
+        raise
+    except DiagramError as exc:
+        raise HTTPException(exc.status, str(exc))
+    except Exception:
+        logger.exception("Interaction diagram failed")
+        raise HTTPException(500, "The interaction diagram could not be computed.")
+    if svg is None:
+        # Not an SVG on purpose: the client must say so, not show an empty picture.
+        return JSONResponse(
+            {
+                "status": "none",
+                "message": "No protein–ligand interactions found for this pose.",
+            }
+        )
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+def _diagram_protein(job_id: str, request: Request) -> tuple:
+    """Return (job, protein path) or raise."""
+    if not OPENEYE_AVAILABLE and not RDKIT_AVAILABLE:
+        raise HTTPException(501, _ERR_RDKIT_UNAVAILABLE)
     _validate_job_id(job_id)
     job = _get_user_job(job_id, request)
     protein_path = job.get("protein_path")
     if not protein_path:
         raise HTTPException(400, _ERR_NO_PROTEIN)
+    return job, protein_path
 
+
+def _openeye_interaction_diagram(protein_path: str, ligand_path: str) -> Response:
+    try:
+        svg = _generate_interaction_svg_oe(protein_path, ligand_path)
+    except Exception as exc:
+        raise HTTPException(500, f"Interaction diagram failed: {exc}")
+    if svg is None:
+        raise HTTPException(500, "Failed to generate interaction diagram.")
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+async def _diagram_for_sdf(protein_path: str, sdf_data: str) -> Response:
+    if not OPENEYE_AVAILABLE:
+        return await _run_cpu(_prolif_interaction_diagram, protein_path, None, sdf_data)
+    # OpenEye reads files. The name is unique: two requests may overlap.
+    with tempfile.TemporaryDirectory(dir=UPLOAD_DIR) as tmp:
+        ligand_path = Path(tmp) / "ligand.sdf"
+        ligand_path.write_text(sdf_data, encoding="utf-8")
+        return _openeye_interaction_diagram(protein_path, str(ligand_path))
+
+
+@app.get("/interaction-diagram/{job_id}")
+async def interaction_diagram(job_id: str, request: Request, ligand_idx: int = -1):
+    """2D diagram as SVG, or JSON ``{"status": "none"}`` if nothing interacts."""
+    job, protein_path = _diagram_protein(job_id, request)
     if ligand_idx < 0:
         ligand_path = job.get("ligand_path")
         if not ligand_path:
             raise HTTPException(400, "No reference ligand uploaded.")
-    else:
-        results = job.get("results", [])
-        if ligand_idx >= len(results):
-            raise HTTPException(400, _ERR_LIGAND_IDX_RANGE)
-        sdf_data = results[ligand_idx].get("sdf", "")
-        if not sdf_data:
-            raise HTTPException(400, "No SDF data.")
-        ligand_path = str(
-            _job_upload_dir(request.state.user, job_id) / f"gen_lig_{ligand_idx}.sdf"
+        if OPENEYE_AVAILABLE:
+            return _openeye_interaction_diagram(protein_path, ligand_path)
+        return await _run_cpu(
+            _prolif_interaction_diagram, protein_path, ligand_path, None
         )
-        Path(ligand_path).write_text(sdf_data)
+    results = job.get("results", [])
+    if ligand_idx >= len(results):
+        raise HTTPException(400, _ERR_LIGAND_IDX_RANGE)
+    sdf_data = results[ligand_idx].get("sdf", "")
+    if not sdf_data:
+        raise HTTPException(400, "No SDF data.")
+    return await _diagram_for_sdf(protein_path, sdf_data)
 
-    tmp_ligand = ligand_idx >= 0
-    try:
-        svg = _generate_interaction_svg_oe(protein_path, ligand_path)
-        if svg is None:
-            raise HTTPException(500, "Failed to generate interaction diagram.")
-        return Response(content=svg, media_type="image/svg+xml")
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(500, f"Interaction diagram failed: {exc}")
-    finally:
-        if tmp_ligand and Path(ligand_path).exists():
-            os.unlink(ligand_path)
+
+@app.post("/interaction-diagram/{job_id}")
+async def interaction_diagram_for_ligand(
+    job_id: str, body: InteractionDiagramRequest, request: Request
+):
+    """Same diagram for a ligand sent by the client.
+
+    The UI uses this one: ``/generate`` clears ``job["results"]`` while the old cards
+    stay on screen, so an index does not reliably name the ligand in the card.
+    """
+    _, protein_path = _diagram_protein(job_id, request)
+    if RDKIT_AVAILABLE:
+        mol = await _run_cpu(Chem.MolFromMolBlock, body.sdf_data)
+        if mol is None or mol.GetNumAtoms() == 0:
+            raise HTTPException(400, _ERR_CANNOT_PARSE_LIGAND)
+    return await _diagram_for_sdf(protein_path, body.sdf_data)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -4927,12 +4927,9 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
     // Show 2D structure overlay (hide Interactions tab for LBDD)
     const _ov2d = document.getElementById('mol-2d-overlay');
     if (!opts.passive || (_ov2d && !_ov2d.classList.contains('hidden'))) {
-        showMol2D(result.smiles, `Ligand #${idx + 1}`, result.properties);
+        showMol2D(result.smiles, `Ligand #${idx + 1}`, result.properties, result.sdf || '');
     }
     document.getElementById('tab-interactions')?.classList.toggle('hidden', state.workflowType === 'lbdd');
-
-    // Reset interaction diagram cache so it reloads for new ligand
-    document.getElementById('mol-2d-interaction')?.setAttribute('data-loaded', '');
 
     // Reset properties cache so it reloads for new ligand
     document.getElementById('mol-2d-properties')?.setAttribute('data-loaded', '');
@@ -5060,7 +5057,7 @@ function _showOriginalLigandCard() { // NOSONAR
 function showOriginalLigand2D() {
     const orig = state.originalLigand;
     if (!orig) return;
-    showMol2D(orig.smiles_noH || orig.smiles, 'Original Ligand', orig.properties);
+    showMol2D(orig.smiles_noH || orig.smiles, 'Original Ligand', orig.properties, orig.sdf_data || '');
 }
 
 /**
@@ -6453,7 +6450,11 @@ function smilesWithoutH(smiles) {
 // 2D molecule structure overlay (using RDKit.js client-side rendering)
 // =========================================================================
 
-function showMol2D(smiles, name, properties) { // NOSONAR
+/** @param {string} [sdf]  3D pose for the Interactions tab; default: the reference ligand */
+function showMol2D(smiles, name, properties, sdf = state.ligandData?.sdf_data) { // NOSONAR
+    _mol2DSdf = sdf || '';
+    _resetInteractionDiagram();
+
     const overlay = document.getElementById('mol-2d-overlay');
     const canvas = document.getElementById('mol-2d-canvas');
     const smilesEl = document.getElementById('mol-2d-smiles');
@@ -6524,6 +6525,7 @@ function _fallbackServerRender(smiles, container) {
 function closeMol2DOverlay() {
     const overlay = document.getElementById('mol-2d-overlay');
     if (overlay) overlay.classList.add('hidden');
+    _resetInteractionDiagram();
 }
 
 // =========================================================================
@@ -6564,33 +6566,99 @@ function switchMol2DTab(tab) {
     }
 }
 
-function _loadInteractionDiagram() {
+// SDF of the ligand in the 2D card, set by showMol2D. It is sent to the server as is:
+// result indices go stale as soon as a new run starts or the list is ranked.
+let _mol2DSdf = '';
+let _diagramAbort = null;  // AbortController of the request in flight
+let _diagramUrl = null;    // blob URL behind both <img> elements
+
+/** Forget the diagram on screen and any reply still on its way. */
+function _resetInteractionDiagram() {
+    _diagramAbort?.abort();
+    _diagramAbort = null;
+    closeModal('diagram-modal');
+    document.getElementById('diagram-modal-img')?.removeAttribute('src');
     const container = document.getElementById('mol-2d-interaction');
-    if (!container || !state.jobId) return;
-    if (container.dataset.loaded === 'true' || container.dataset.loaded === 'unavailable') return;
+    if (container) {
+        container.innerHTML = '';
+        container.dataset.loaded = '';
+    }
+    if (_diagramUrl) URL.revokeObjectURL(_diagramUrl);
+    _diagramUrl = null;
+}
 
-    const ligIdx = state.activeResultIdx >= 0 ? state.activeResultIdx : -1;
-    container.innerHTML = '<span class="muted-text">Loading interactions…</span>';
+function _showDiagramMessage(text, isError = false) {
+    const container = document.getElementById('mol-2d-interaction');
+    const msg = document.createElement('p');
+    msg.className = isError ? 'diagram-message is-error' : 'diagram-message';
+    msg.textContent = text;
+    container.replaceChildren(msg);
+}
 
-    authFetch(`${API_BASE}/interaction-diagram/${state.jobId}?ligand_idx=${ligIdx}`)
-        .then(resp => {
-            if (resp.status === 501) {
-                container.innerHTML = '<span class="muted-text">OpenEye not available for interaction diagrams.</span>';
-                container.dataset.loaded = 'unavailable';
-                return;
-            }
-            if (!resp.ok) throw new Error('Failed');
-            return resp.text();
-        })
-        .then(svg => {
-            if (svg) {
-                container.innerHTML = svg;
-                container.dataset.loaded = 'true';
-            }
-        })
-        .catch(() => {
-            container.innerHTML = '<span class="muted-text">Could not load interactions</span>';
+async function _loadInteractionDiagram() {
+    const container = document.getElementById('mol-2d-interaction');
+    if (!container || !state.jobId || container.dataset.loaded) return;
+
+    if (!_mol2DSdf) {
+        _showDiagramMessage('This ligand has no 3D pose to analyse.');
+        return;
+    }
+
+    const abort = _diagramAbort = new AbortController();
+    container.dataset.loaded = 'pending';
+    _showDiagramMessage('Computing interactions…');
+    try {
+        const resp = await authFetch(`${API_BASE}/interaction-diagram/${state.jobId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sdf_data: _mol2DSdf }),
+            signal: abort.signal,
         });
+        const isSvg = resp.ok && (resp.headers.get('content-type') || '').includes('image/svg+xml');
+        const body = isSvg ? await resp.text() : await resp.json().catch(() => ({}));
+        if (abort.signal.aborted) return;   // the card has moved on
+        if (isSvg) {
+            _showInteractionDiagram(body);
+        } else if (resp.ok && body.status === 'none') {
+            _showDiagramMessage(body.message);
+        } else {
+            throw new Error(typeof body.detail === 'string' ? body.detail : `Server error (${resp.status})`);
+        }
+        container.dataset.loaded = 'true';
+    } catch (e) {
+        if (abort.signal.aborted) return;
+        container.dataset.loaded = '';   // reopening the tab tries again
+        _showDiagramMessage(`Could not show interactions. ${e.message}`, true);
+    }
+}
+
+/** Show the SVG as an image: scripts and handlers never run inside an <img>. */
+function _showInteractionDiagram(svg) {
+    _diagramUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    const desc = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('desc')?.textContent;
+
+    const img = document.createElement('img');
+    img.src = _diagramUrl;
+    img.alt = desc ? `2D interaction diagram. ${desc}` : '2D interaction diagram';
+    const hint = document.createElement('span');
+    hint.className = 'diagram-open-hint';
+    hint.textContent = 'Enlarge';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'diagram-open';
+    button.title = 'Enlarge diagram';
+    button.append(img, hint);
+    button.onclick = () => {
+        const big = document.getElementById('diagram-modal-img');
+        big.src = _diagramUrl;
+        big.alt = img.alt;
+        const name = document.getElementById('mol-2d-name')?.textContent || 'Reference ligand';
+        document.getElementById('diagram-modal-title').textContent = `Interactions: ${name}`;
+        openModal('diagram-modal');
+        document.getElementById('diagram-modal')._returnFocus = button;
+        document.getElementById('diagram-modal-close').focus();
+    };
+    document.getElementById('mol-2d-interaction').replaceChildren(button);
 }
 
 // =========================================================================
@@ -8710,6 +8778,8 @@ function closeModal(id) {
             try { Plotly.purge(el); } catch (e) { console.debug('Plot already purged:', e.message); }
         });
         modal.classList.add('hidden');
+        modal._returnFocus?.focus();
+        modal._returnFocus = null;
     }
 }
 

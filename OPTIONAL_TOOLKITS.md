@@ -120,10 +120,9 @@ get one.
 
 What that costs you here:
 
-- **`/interaction-diagram/{job_id}`** (FLOWR.ui's 2D interaction diagram, `server.py`) is the
-  only *feature* that needs OpenEye. It answers 501 and the UI shows "OpenEye not available
-  for interaction diagrams." The ProLIF-based `/compute-interactions` endpoint is
-  unaffected.
+- **`/interaction-diagram/{job_id}`** (FLOWR.ui's 2D interaction diagram, `server.py`) uses
+  OpenEye when it is licensed and otherwise falls back to ProLIF + RDKit
+  (`flowr_vis/interaction_diagram.py`), so no feature is lost.
 - **Conformer generation** (`server.py`) tries Omega first but falls back to RDKit ETKDG, so
   it works as-is.
 - `flowr/util/sampling/openeye.py`, `flowr_vis/oe_conformer.py` and
