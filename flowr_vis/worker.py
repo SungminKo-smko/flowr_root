@@ -2116,6 +2116,9 @@ def _run_flowr_generation(  # NOSONAR
                                     inpainting_mode=inpainting_mode,
                                     substructure_query=args.substructure,
                                     max_fragment_cuts=3,
+                                    ring_system_index=getattr(
+                                        interpolant, "ring_system_index", 0
+                                    ),
                                     canonicalize_conformer=args.canonicalize_conformer,
                                 )
                                 filtered = True
@@ -2134,6 +2137,9 @@ def _run_flowr_generation(  # NOSONAR
                                     inpainting_mode=inpainting_mode,
                                     substructure_query=args.substructure,
                                     max_fragment_cuts=3,
+                                    ring_system_index=getattr(
+                                        interpolant, "ring_system_index", 0
+                                    ),
                                     canonicalize_conformer=args.canonicalize_conformer,
                                 )
                                 filtered = True
@@ -2498,6 +2504,163 @@ def _run_flowr_generation(  # NOSONAR
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+def _set_mol_prior_center(
+    interpolant,
+    prior_center_file: str,
+    ref_com,
+    coord_scale: float,
+    ligand_path: Optional[str] = None,
+) -> None:
+    """Hand the user's growth centre to a ligand-only interpolant.
+
+    The centre is picked in the viewer, so it arrives in the input file's coordinates.
+    Ligand-only molecules reach the model centred on the reference ligand's COM and
+    divided by ``coord_scale``, so the centre is only meaningful relative to that COM.
+
+    ``ref_com`` is ``None`` when the COM could not be computed. Using the centre as-is
+    then puts it tens of angstrom away from the (centred) ligand and the growth would
+    happen nowhere near where the user pointed, so this raises instead: the job fails
+    with a readable message rather than silently returning nonsense.
+    """
+    if ref_com is None:
+        raise RuntimeError(
+            "Fragment growing was given a growth centre, but the reference ligand's "
+            f"centre of mass could not be computed from {ligand_path or '(no ligand)'}. "
+            "The centre cannot be converted into the model's coordinate frame; check "
+            "the uploaded ligand file."
+        )
+    interpolant.set_prior_center(
+        gen_util.load_prior_center(prior_center_file),
+        ref_com,
+        coord_scale,
+    )
+
+
+# Tolerance, in angstrom, on the cross-check below. A float32 mean over a few dozen
+# coordinates lands within ~1e-5 of the exact value, while a prior that was re-centred
+# around anything other than a zero-CoM kept fragment is off by a tenth of an angstrom
+# or more.
+_GROWING_TRANSLATION_TOL = 5e-3
+
+
+def _mol_growing_translations(
+    interpolant,
+    prior: Dict[str, Any],
+    gen_mols: List[Any],
+    coord_scale: float,
+) -> Optional[List[np.ndarray]]:
+    """Per-molecule translation that puts ligand-only growing results in the input frame.
+
+    ``interpolate.py`` re-centres the fused fragment-growing prior as a whole
+    (``_zero_com_fragment_growing_prior``) so the ligand-only decoder, which zero-CoMs
+    all atoms on every forward pass, keeps the fragment-to-growth distance. For the
+    whole-ligand growing prior the kept fragment is the (already centred) input ligand,
+    so it arrives with zero CoM and the new atoms are drawn around
+    ``_transformed_prior_center``: the CoM that gets subtracted is exactly
+    ``(n_grow / n_total) * _transformed_prior_center``. The sampling loop pins the kept
+    fragment back to that prior position after every step, so a molecule comes back
+    translated by minus that -- in the input file's angstrom,
+    ``-(n_grow / n_total) * (centre - ligand CoM)``.
+
+    Adding it back is a rigid translation, so no bond, angle or element changes; what it
+    buys is that the kept scaffold lands on the uploaded ligand -- in the viewer (which
+    draws that ligand next to the results) and in the exported SDF -- to within the
+    model's final-step prediction error.
+
+    Not exactly on it: ``generate_molecules`` (``flowr/gen/generate.py``) does not
+    forward ``final_inpaint`` the way the pocket path does, so ``fm_mol._generate``
+    returns the final corrector prediction, which ``LigandDecoder.forward`` zero-CoMs
+    over *all* atoms rather than pinning the kept ones. The frame is then off by
+    ``(n_grow / n_total)`` of however far the growth missed the requested distance --
+    with the measured mean miss of -0.38 A, ~0.06 A growing 5 of 30 atoms and ~0.17 A
+    growing 20 of 45 -- plus the model's own error on the kept atoms. Forwarding
+    ``final_inpaint`` here would be the lever if exactness were wanted; it is a
+    separate change.
+
+    ``n_grow`` is read per molecule from the prior batch rather than from ``grow_size``,
+    so ``sample_mol_sizes`` -- which varies the grow size molecule by molecule -- is
+    handled exactly. Each candidate is then cross-checked against the kept atoms' own
+    CoM in the prior, which *is* minus the translation that was really applied; a
+    molecule that does not reconcile is left where it is rather than moved by a wrong
+    vector.
+
+    Returns one offset per entry of ``gen_mols``, zero where none applies, or None when
+    the prior was never re-centred or the batch cannot be read.
+    """
+    center = getattr(interpolant, "_transformed_prior_center", None)
+    if center is None or not getattr(interpolant, "_zero_com_growing_prior", False):
+        return None
+    # The re-centring is gated on grow_size in interpolate.py; without it the kept
+    # fragment is a sub-fragment with a CoM of its own and nothing here would be exact.
+    if getattr(interpolant, "grow_size", None) is None:
+        return None
+
+    coords = prior.get("coords")
+    mask = prior.get("mask")
+    fragment_mask = prior.get("fragment_mask")
+    if coords is None or mask is None or fragment_mask is None:
+        return None
+    if len(fragment_mask) == 0 or len(coords) != len(gen_mols):
+        logger.warning(
+            "[FLOWR-MOL] Growing prior batch unusable (%s) for %d decoded molecules; "
+            "leaving them in the model's frame.",
+            (
+                "no fragment_mask: _batch_to_dict sets it to [] when the collated "
+                "molecules carry none"
+                if len(fragment_mask) == 0
+                else f"{len(coords)} prior rows, which do not line up"
+            ),
+            len(gen_mols),
+        )
+        return None
+
+    coords = torch.as_tensor(coords).detach().cpu().float()
+    mask = torch.as_tensor(mask).detach().cpu().bool()
+    kept = torch.as_tensor(fragment_mask).detach().cpu().bool() & mask
+    # _transformed_prior_center is (centre - ligand CoM) / coord_scale.
+    offset = torch.as_tensor(center, dtype=torch.float32).reshape(3).cpu() * coord_scale
+
+    n_total = mask.sum(dim=1)
+    n_kept = kept.sum(dim=1)
+
+    shifts: List[np.ndarray] = [np.zeros(3) for _ in gen_mols]
+    for i, gen_mol in enumerate(gen_mols):
+        n_mol = int(n_total[i])
+        n_grow = n_mol - int(n_kept[i])
+        if int(n_kept[i]) == 0 or n_grow <= 0:
+            # Nothing was grown onto a kept fragment (the de-novo fallback, or an
+            # all-fixed prior): this molecule's prior was never re-centred.
+            continue
+        # Fewer atoms than the prior is normal -- atoms decoded as NOATOM are dropped
+        # (mol_builder._remove_virtual_atoms) and the translation is a property of the
+        # prior, not of which atoms survived. More atoms means something re-decoded or
+        # re-hydrogenated the molecule and the row no longer describes it.
+        if gen_mol is not None and gen_mol.GetNumAtoms() > n_mol:
+            logger.warning(
+                "[FLOWR-MOL] Growing result %d has %d atoms but its prior had %d; "
+                "leaving it in the model's frame rather than translating it wrongly.",
+                i,
+                gen_mol.GetNumAtoms(),
+                n_mol,
+            )
+            continue
+        candidate = (n_grow / n_mol) * offset
+        applied = -coords[i][kept[i]].mean(dim=0) * coord_scale
+        error = float((candidate - applied).norm())
+        if error > _GROWING_TRANSLATION_TOL:
+            logger.warning(
+                "[FLOWR-MOL] Growing result %d: the prior's own translation differs "
+                "from (n_grow / n_total) * centre by %.3f A, so the kept fragment was "
+                "not the whole centred ligand; leaving the molecule in the model's "
+                "frame.",
+                i,
+                error,
+            )
+            continue
+        shifts[i] = candidate.numpy().astype(float)
+    return shifts
+
+
 @dataclass
 class _GenerationMolConfig:
     """Bundled configuration for _run_flowr_generation_mol."""
@@ -2808,6 +2971,7 @@ def _run_flowr_generation_mol(  # NOSONAR
     #   - remove_hs=True  → COM over heavy atoms only
     #   - remove_hs=False → COM over all atoms
     _ref_com = np.zeros(3)
+    _ref_com_known = False
     if job["ligand_path"]:
         _remove_hs = hparams.get("remove_hs", True)
         try:
@@ -2825,10 +2989,20 @@ def _run_flowr_generation_mol(  # NOSONAR
                         ]
                     )
                     _ref_com = _coords_com.mean(axis=0)
+                    _ref_com_known = True
         except Exception as exc:
             logger.warning(
                 "[FLOWR-MOL] Failed to compute reference ligand COM: %s", exc
             )
+
+    if gen_mode == "fragment_growing" and prior_center_file:
+        _set_mol_prior_center(
+            interpolant,
+            prior_center_file,
+            _ref_com if _ref_com_known else None,
+            hparams["coord_scale"],
+            job["ligand_path"],
+        )
 
     # Capture stdout AND stderr to detect library warnings
     _captured_stdout_mol = io.StringIO()
@@ -2878,18 +3052,29 @@ def _run_flowr_generation_mol(  # NOSONAR
                 )
 
                 # ── Translate generated mols back to reference ligand COM ──
-                for _gm in gen_mols:
+                # Ligand-only fragment growing carries one more rigid translation, the
+                # one its re-centred prior applied; undoing it here is what makes the
+                # kept scaffold land on the uploaded ligand.
+                _grow_shifts = _mol_growing_translations(
+                    interpolant, prior, gen_mols, hparams["coord_scale"]
+                )
+                for _mi, _gm in enumerate(gen_mols):
                     if _gm is None or _gm.GetNumConformers() == 0:
                         continue
+                    _shift = (
+                        _ref_com
+                        if _grow_shifts is None
+                        else _ref_com + _grow_shifts[_mi]
+                    )
                     _gc = _gm.GetConformer()
                     for _ai in range(_gm.GetNumAtoms()):
                         _pos = _gc.GetAtomPosition(_ai)
                         _gc.SetAtomPosition(
                             _ai,
                             Geometry.Point3D(
-                                _pos.x + _ref_com[0],
-                                _pos.y + _ref_com[1],
-                                _pos.z + _ref_com[2],
+                                _pos.x + _shift[0],
+                                _pos.y + _shift[1],
+                                _pos.z + _shift[2],
                             ),
                         )
 
@@ -2924,6 +3109,9 @@ def _run_flowr_generation_mol(  # NOSONAR
                                 inpainting_mode=inpainting_mode,
                                 substructure_query=args.substructure,
                                 max_fragment_cuts=3,
+                                ring_system_index=getattr(
+                                    interpolant, "ring_system_index", 0
+                                ),
                                 canonicalize_conformer=args.canonicalize_conformer,
                             )
                         except Exception as exc:
@@ -3230,6 +3418,10 @@ def _run_flowr_generation_mol(  # NOSONAR
             logger.warning(
                 "[FLOWR-MOL] Prior cloud computation failed (non-critical): %s", exc
             )
+
+    # The cloud stays exactly where the user put it, in the input file's frame: the
+    # results were translated into that frame when they were decoded (see
+    # _mol_growing_translations), so cloud, results and reference ligand all agree.
 
     return {
         "results": results,

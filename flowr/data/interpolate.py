@@ -1894,6 +1894,9 @@ class GeometricInterpolant(Interpolant):
         self.prior_center = prior_center
         # Transformed prior center (will be set during interpolation after applying COM shift)
         self._transformed_prior_center = None
+        # Ligand-only growing: put the fused prior in the zero-CoM frame the model works
+        # in. Set by ``set_prior_center``; see ``_zero_com_fragment_growing_prior``.
+        self._zero_com_growing_prior = False
         self.fragment_modes = None  # ["single", "multi-2", "multi-3"]
         self.max_fragment_cuts = max_fragment_cuts
         self.substructure_inpainting = substructure_inpainting
@@ -2002,6 +2005,54 @@ class GeometricInterpolant(Interpolant):
             hparams["fixed-interpolation-time"] = self.fixed_time
 
         return hparams
+
+    def set_prior_center(self, center, ref_com, coord_scale: float = 1.0) -> None:
+        """Set where fragment growing starts, given in the input file's coordinates.
+
+        For ligand-only generation, where molecules arrive already centred and scaled and
+        no longer know their original centre. `ComplexInterpolant` converts its own
+        `prior_center` with the centre stored on each complex.
+
+        This is the ligand-only entry point, so it also switches on the zero-CoM
+        correction the ligand-only decoder needs (see
+        `_zero_com_fragment_growing_prior`). That correction must never run with a
+        pocket, so `ComplexInterpolant` overrides this method and raises.
+        """
+        center = torch.as_tensor(center, dtype=torch.float32).reshape(3)
+        ref_com = torch.as_tensor(ref_com, dtype=torch.float32).reshape(3)
+        self._transformed_prior_center = (center - ref_com) / coord_scale
+        self._zero_com_growing_prior = True
+
+    def _zero_com_fragment_growing_prior(self, from_mol: GeometricMol) -> GeometricMol:
+        """Move a fused fragment-growing prior into the model's zero-CoM frame.
+
+        Without a pocket, `LigandDecoder.forward` applies `zero_com` over all atoms on
+        every forward pass, while the sampling loop (`fm_mol._generate` ->
+        `inpaint_molecule`) pins the kept fragment back to its prior position after each
+        step. If the fused prior's whole-molecule CoM is not zero -- which is exactly the
+        case once the new atoms are offset to a growth centre -- the pinned fragment and
+        the model's output live in different frames, and the new atoms are pulled towards
+        the fragment by |CoM| = (N_grow / N_total) * |centre - fragment CoM|. With an
+        ideal predictor, a 25-atom ligand and a centre 5.4 A from its CoM, that is 0.9 A
+        when growing 5 atoms and 2.4 A when growing 20.
+
+        Re-centring the whole prior removes the frame mismatch, so the
+        fragment-to-growth distance survives integration. The side effect is that the
+        output is rigidly translated by -(N_grow / N_total) * centre. Nothing chemical
+        depends on it (there is no pocket to stay registered with), but the viewer draws
+        the uploaded ligand too, so `flowr_vis/worker.py` adds it back on the way out
+        (`_mol_growing_translations`) and the kept fragment lands back in the input's
+        frame, to within the model's final-step prediction error (that helper's
+        docstring has the residual, and the lever for removing it). The translation is
+        computable there only because the caller restricts this to the whole-ligand
+        growing prior, whose kept fragment arrives with zero CoM.
+
+        Pocket-conditioned generation (`ComplexInterpolant`) never takes this path: it
+        sets `_transformed_prior_center` itself and the decoder keeps its frame.
+        """
+        return from_mol._copy_with(
+            coords=from_mol.coords - from_mol.coords.mean(dim=0, keepdim=True)
+        )
 
     def _calculate_fragment_center_of_mass(
         self, mol: GeometricMol, mask: torch.Tensor
@@ -2778,6 +2829,24 @@ class GeometricInterpolant(Interpolant):
             fixed_fragment, variable_fragment, mode
         )
 
+        # Ligand-only growing: match the decoder's zero-CoM frame. Only for the
+        # whole-ligand growing prior, i.e. `grow_size` set, which is the one case where
+        # the mask covers every atom of the input (see
+        # `_determine_modes_and_extract_masks`) and the kept fragment therefore carries
+        # the input's own zero CoM. That is what makes the resulting translation exactly
+        # (N_grow / N_total) * centre, and so undoable by the worker on the way out.
+        # With a kept sub-fragment (no `grow_size`) the translation also depends on that
+        # fragment's own CoM, which the prior no longer reveals, so it could not be
+        # undone in the viewer; that path keeps its original frame and its original
+        # behaviour.
+        if (
+            mode == "fragment_growing"
+            and self._zero_com_growing_prior
+            and self.grow_size is not None
+            and N_fixed == to_mol.seq_length
+        ):
+            from_mol = self._zero_com_fragment_growing_prior(from_mol)
+
         # For local modes, align variable fragment to reference
         if is_local:
             from_mol_mask = from_mol.fragment_mask
@@ -3422,6 +3491,26 @@ class ComplexInterpolant(GeometricInterpolant):
                 )
 
         return hparams
+
+    def set_prior_center(self, center, ref_com, coord_scale: float = 1.0) -> None:
+        """Not available with a pocket: use the `prior_center` constructor argument.
+
+        The inherited method is the ligand-only entry point and also switches on
+        `_zero_com_growing_prior`, which re-centres the whole fused prior
+        (`_zero_com_fragment_growing_prior`). That is only safe without a pocket. Here it
+        would translate the ligand out of register with the pocket it has to bind, by
+        `(n_grow / n_total) * |centre - fragment CoM|`, silently.
+
+        So it raises rather than quietly do the wrong thing. The pocket path takes the
+        centre as `prior_center` and `interpolate` converts it with each complex's own
+        centre of mass, leaving the frame alone.
+        """
+        raise NotImplementedError(
+            "ComplexInterpolant.set_prior_center() is not supported: it would re-centre "
+            "the whole prior and lose pocket registration. Pass prior_center to the "
+            "constructor instead (see flowr/gen/utils.py); interpolate() shifts it by "
+            "the complex's own centre of mass."
+        )
 
     # NOTE the apo and holo pairs must come with 1-1 match on atoms and bonds, except coordinate values
     # NOTE this also assumes that each system has already been shifted so that the apo pocket has a zero com

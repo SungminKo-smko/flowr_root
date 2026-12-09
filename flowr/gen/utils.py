@@ -239,6 +239,10 @@ def filter_substructure(
         ring_system_index: Which ring system is kept as the core in 'core_growing'
                         mode (0-indexed). Must match the index used to build the
                         inpainting prior, otherwise nothing will match.
+        canonicalize_conformer: Accepted and passed on, but `check_substructure_match`
+                        never reads it (matching is topological), so every caller's
+                        value is a no-op here. Kept for signature compatibility with
+                        the loading path, where the flag does act.
     Returns:
         Filtered list of generated molecules
     """
@@ -280,6 +284,10 @@ def check_substructure_match(
         ring_system_index: Which ring system is kept as the core in 'core_growing'
                         mode (0-indexed). Must match the index used to build the
                         inpainting prior, otherwise nothing will match.
+        canonicalize_conformer: Unused. The match below is topological
+                        (`HasSubstructMatch`), so no conformer is ever read; the
+                        argument is accepted only so callers can pass their
+                        `--canonicalize_conformer` through uniformly.
 
     Returns:
         True if the generated molecule contains the required substructure, False otherwise
@@ -661,6 +669,7 @@ def load_util_mol(
         core_growing=args.core_growing,
         fragment_inpainting=args.fragment_inpainting,
         fragment_growing=getattr(args, "fragment_growing", False),
+        grow_size=getattr(args, "grow_size", None),
         max_fragment_cuts=args.max_fragment_cuts,
         substructure_inpainting=args.substructure_inpainting,
         substructure=args.substructure,
@@ -703,6 +712,10 @@ def load_util_mol(
         ),
         inference=True,
     )
+
+    # Store ring_system_index for core_growing mode
+    eval_interpolant.ring_system_index = getattr(args, "ring_system_index", 0)
+
     return transform, eval_interpolant
 
 
