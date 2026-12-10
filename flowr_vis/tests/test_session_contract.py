@@ -1,14 +1,14 @@
 """Name-level bookkeeping for the saved session in app.js. NOT a behaviour guard.
 
 Read this before trusting it. This file compares **sets of names** between
-`saveSession()`, `_SETTING_DOM_WRITERS`, the functions that read each saved block, and
+`_buildSessionPayload()`, `_SETTING_DOM_WRITERS`, the functions that read each saved block, and
 `index.html`. That is all it can do honestly: there is no JavaScript parser available
 here, only regular expressions over the source, so anything that depends on what the code
 *does* is out of reach.
 
 What it checks:
 
-  * every key `saveSession()` writes under `settings:` has a `_SETTING_DOM_WRITERS` entry,
+  * every key `_buildSessionPayload()` writes under `settings:` has a `_SETTING_DOM_WRITERS` entry,
     and every entry has a key somebody saves;
   * every key under `settings:`, `generation:`, `viewState:`, `protein:`, `ligand:`,
     `workflow:` and `activeLearning:` is named by the function that restores that block
@@ -79,11 +79,18 @@ EXPECTED_TOP_LEVEL_KEYS = {
 }
 
 # One row per nested block of the saved session: (key in `session`, the indent its keys
-# sit at inside saveSession(), the function that reads it back, the access forms that
+# sit at inside _buildSessionPayload(), the function that reads it back, the access forms that
 # count as naming key K). "Named by" is the whole claim -- not "used correctly".
+# A row's reader may be a TUPLE of signatures, whose bodies are concatenated before
+# the "is it named?" check. `generation` needs that: the rule for which ligand list a
+# session puts on screen was extracted into _sessionCurrentResults() so that it could
+# be tested on its own and so that it could state, in one place, that it must match
+# POST /api/session/restore exactly. It reads `gen?.generatedResults`, so restoreSession()
+# no longer names that key itself.
 NESTED_BLOCKS = [
-    ("generation", 12, "async function restoreSession(",
-     ["session.generation?.{k}", "session.generation.{k}"]),
+    ("generation", 12,
+     ("async function restoreSession(", "function _sessionCurrentResults("),
+     ["session.generation?.{k}", "session.generation.{k}", "gen?.{k}"]),
     ("viewState", 12, "function _restoreViewState(", ["vs.{k}"]),
     ("protein", 12, "function _restoreProteinUI(", ["protein.{k}"]),
     ("ligand", 12, "function _restoreLigandUI(", ["ligand.{k}"]),
@@ -97,8 +104,8 @@ NESTED_BLOCKS = [
 SOURCE_ANCHORS = {
     "_SESSION_GEN_PARAMS ids": 18,
     "_SETTING_DOM_WRITERS keys": 8,
-    "saveSession settings keys": 7,
-    "saveSession top-level keys": 14,
+    "_buildSessionPayload settings keys": 7,
+    "_buildSessionPayload top-level keys": 14,
 }
 
 # A line that starts one of these in column 1 cannot be inside the blocks we extract, so
@@ -221,17 +228,24 @@ def _setting_dom_writer_keys():
 def _saved_session_keys():
     """(top-level keys of the `session` literal, {block name: its keys})."""
     save_fn = next(
-        (i for i, ln in enumerate(_lines()) if ln.startswith("function saveSession()")),
+        (
+            i
+            for i, ln in enumerate(_lines())
+            if ln.startswith("function _buildSessionPayload()")
+        ),
         None,
     )
     if save_fn is None:
         raise AssertionError(
-            f"anchor gone: saveSession() not declared as `function saveSession()` in {APP_JS}"
+            f"anchor gone: the session payload builder is not declared as "
+            f"`function _buildSessionPayload()` in {APP_JS}. saveSession() used to "
+            f"hold the literal itself; it was extracted so that saving a file and "
+            f"re-registering a forgotten job build the same object."
         )
     block, start = _block(
         r"^    const session = \{",
         r"^    \};",
-        anchor="saveSession top-level keys",
+        anchor="_buildSessionPayload top-level keys",
         after=save_fn,
     )
     top = re.findall(r"^        (\w+):", "\n".join(block), re.MULTILINE)
@@ -248,7 +262,7 @@ def _saved_session_keys():
         inner, _ = _block(
             rf"^        {name}: .*\{{",
             r"^        \}[^{]*,",
-            anchor=f"saveSession {name} keys",
+            anchor=f"_buildSessionPayload {name} keys",
             after=start,
             forbid_re=r"^        \w+:",
         )
@@ -266,8 +280,8 @@ class SourceAnchorTests(unittest.TestCase):
         counts = {
             "_SESSION_GEN_PARAMS ids": len(_session_gen_param_ids()),
             "_SETTING_DOM_WRITERS keys": len(_setting_dom_writer_keys()[0]),
-            "saveSession settings keys": len(blocks["settings"]),
-            "saveSession top-level keys": len(top),
+            "_buildSessionPayload settings keys": len(blocks["settings"]),
+            "_buildSessionPayload top-level keys": len(top),
         }
         for anchor, minimum in SOURCE_ANCHORS.items():
             with self.subTest(anchor=anchor):
@@ -286,7 +300,7 @@ class SourceAnchorTests(unittest.TestCase):
                 self.assertGreater(
                     len(blocks[name]),
                     1,
-                    f"saveSession()'s `{name}:` block yielded {blocks[name]} -- the "
+                    f"_buildSessionPayload()'s `{name}:` block yielded {blocks[name]} -- the "
                     "indent anchor probably stopped matching.",
                 )
 
@@ -322,7 +336,7 @@ class SavedKeyBookkeepingTests(unittest.TestCase):
         self.assertEqual(
             orphans,
             [],
-            f"_SETTING_DOM_WRITERS entries for keys saveSession() does not write: "
+            f"_SETTING_DOM_WRITERS entries for keys _buildSessionPayload() does not write: "
             f"{orphans}. A writer whose key was renamed or dropped never runs on real "
             "data, but still makes the key-level checks here look satisfied.",
         )
@@ -357,12 +371,17 @@ class SavedKeyBookkeepingTests(unittest.TestCase):
         """The same rule for the blocks beside `settings:`, which have no writer table."""
         _, blocks = _saved_session_keys()
         for name, _indent, reader, forms in NESTED_BLOCKS:
-            body = "\n".join(_function_body(reader, f"{name} reader {reader!r}"))
+            readers = (reader,) if isinstance(reader, str) else reader
+            body = "\n".join(
+                ln
+                for sig in readers
+                for ln in _function_body(sig, f"{name} reader {sig!r}")
+            )
             for key in blocks[name]:
                 with self.subTest(block=name, key=key):
                     self.assertTrue(
                         any(_names(body, form.format(k=key)) for form in forms),
-                        f"session.{name}.{key} is saved but {reader!r} never names it "
+                        f"session.{name}.{key} is saved but {readers!r} never names it "
                         f"(looked for {[f.format(k=key) for f in forms]}). It would be "
                         "written to the file and dropped on restore.",
                     )
@@ -372,7 +391,7 @@ class SavedKeyBookkeepingTests(unittest.TestCase):
         self.assertEqual(
             set(top),
             EXPECTED_TOP_LEVEL_KEYS,
-            "saveSession()'s top-level keys changed. A new one that the generation "
+            "_buildSessionPayload()'s top-level keys changed. A new one that the generation "
             "request payload reads is a setting: give it a _SETTING_DOM_WRITERS entry "
             "(as priorPlacedCenter has) and a read in restoreSession(), then add it to "
             "EXPECTED_TOP_LEVEL_KEYS.",

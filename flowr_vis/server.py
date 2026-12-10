@@ -385,9 +385,42 @@ def _set_user_setting(user: str, key: str, value):
 
 
 def _get_user_job(job_id: str, request: Request) -> dict:
-    """Look up a job and verify the requesting user owns it."""
+    """Look up a job, verify the requesting user owns it, and mark it in use.
+
+    Every per-job endpoint goes through here, which is why the idle stamp lives
+    in this function rather than in a middleware: a middleware would have to
+    re-derive the job id from the path (it is in the request body for
+    /generate) and would stamp jobs the caller does not own.
+
+    `last_seen` is what _cleanup_expired_jobs() measures the TTL from, so every
+    call here is a vote that the page holding this job is still alive. All of
+    this function's callers are endpoints answering that page directly, so
+    there is no caller whose use should NOT count:
+
+      * the background proxy threads (_proxy_generation, _proxy_active_learning)
+        read JOBS directly and never come through here — correctly, since a
+        thread of the server's own is not evidence of a live page, and a job
+        those threads are working on is exempt from expiry by its status anyway;
+      * /files/{job_id}/{filename}, which the GPU worker calls, also reads JOBS
+        directly, for the same reason;
+      * create_denovo_job() reads JOBS directly because it may be CREATING the
+        job rather than finding one, so its lookup does not stamp. Its answer
+        for a job that is gone is also a 400 ("SBDD pocket-only mode requires
+        an existing job_id with a protein upload") rather than this 404, so
+        that one call cannot itself trigger the frontend's recovery. It is not
+        a dead end, though: the client ignores the non-OK reply and the
+        prior-cloud preview that runs straight afterwards 404s through
+        _get_user_job() and recovers there. Pre-existing on both counts and
+        deliberately left alone.
+
+    The stamp is written only when the ownership check passes, so a request
+    from another user cannot keep someone else's job alive, and the two error
+    cases below are raised in exactly the order they were before.
+    """
     with _jobs_lock:
         job = JOBS.get(job_id)
+        if job is not None and job.get("user") == request.state.user:
+            job["last_seen"] = time.time()
     if not job:
         raise HTTPException(404, "Job not found")
     if job.get("user") != request.state.user:
@@ -398,6 +431,67 @@ def _get_user_job(job_id: str, request: Request) -> dict:
 def _job_upload_dir(user: str, job_id: str) -> Path:
     """Per-user, per-job upload directory."""
     return UPLOAD_DIR / user / job_id
+
+
+def _usable_ckpt_path(path: str) -> bool:
+    """Is `path` a checkpoint this server may load?
+
+    Containment in CKPTS_DIR as well as existence, which is what every other
+    caller already demands: /swap-checkpoint refuses a path outside it with 403,
+    and so does the explicit checkpoint on an active-learning request. Session
+    restore validated only is_file(), so any absolute path the payload named was
+    accepted -- a session saying ckptPath: "/etc/hosts" put /etc/hosts in
+    job["ckpt_path"], where /save-checkpoint would copy it into ckpts/ and make
+    it the user's default and the worker would torch.load it. Harmless on its own
+    (the payload is the user's own file, and torch.load would fail), but it is an
+    arbitrary-read-then-publish shape, and the F4 fix made this value the one the
+    worker opens directly.
+    """
+    if not path:
+        return False
+    try:
+        p = Path(path).resolve()
+        if not p.is_relative_to(CKPTS_DIR.resolve()):
+            return False
+    except OSError:
+        return False
+    return p.is_file()
+
+
+def _finetuned_ckpt_url(job_id: str, job: dict) -> Optional[str]:
+    """A URL the worker can download this job's finetuned checkpoint from.
+
+    None unless the checkpoint actually lives in THIS job's upload directory.
+    That is the unsaved case: a completed AL round downloads the worker's output
+    to <job_dir>/finetuned_last.ckpt, and the worker (possibly on another
+    machine) has to fetch it back over HTTP for the next round.
+
+    A SAVED checkpoint is a different thing. save_checkpoint() copies it out to
+    CKPTS_DIR and repoints `finetuned_ckpt_path` there, so there is nothing for
+    this URL to serve — the worker opens CKPTS_DIR paths directly for every
+    ordinary run, and `ckpt_path` in the payload is one of those. The caller
+    used to hand out a hard-coded _worker_file_url(job_id, "finetuned_last.ckpt")
+    whenever `finetuned_ckpt_path` was set at all, which was true for a saved
+    checkpoint and for one restored from a session: the new job had never had a
+    file by that name, so the worker's download 404'd and the round died with
+    "Failed to download finetuned checkpoint from server".
+
+    `is_file()` as well as the containment test, so a URL is never handed out for
+    a file known to be absent.
+    """
+    path = job.get("finetuned_ckpt_path")
+    if not path:
+        return None
+    p = Path(path)
+    try:
+        job_dir = _job_upload_dir(job.get("user", "_unknown"), job_id).resolve()
+        if p.resolve().parent != job_dir:
+            return None
+    except OSError:
+        return None
+    if not p.is_file():
+        return None
+    return _worker_file_url(job_id, p.name)
 
 
 # ── Input validation helpers ──
@@ -459,25 +553,73 @@ def _invalidate_viz_caches(job: dict):
 # ── Job TTL cleanup ──
 _JOB_TTL_SECONDS = 3600  # 1 hour
 
+# Statuses that make a job exempt from expiry however long it has been around:
+# something of the server's own is still working on it, so dropping it would
+# strand a GPU run or a finetune. Lifted verbatim out of the comprehension
+# below so a test can assert against the one list rather than a copy of it;
+# the set itself is unchanged.
+_BUSY_JOB_STATUSES = frozenset(
+    {
+        "generating",
+        "allocating_gpu",
+        "starting",
+        "loading_model",
+        "queued",
+        "finetuning",
+    }
+)
+
+
+def _job_idle_since(jdata: dict, now: float) -> float:
+    """The timestamp the TTL is measured from: last use, else creation.
+
+    `last_seen` is written by _get_user_job() on every per-job request, so a
+    job whose page is still being used keeps moving its own deadline forward.
+    A job that has never been through _get_user_job() has no `last_seen` at
+    all — every one of the six creation sites writes `created_at` and none of
+    them writes `last_seen` — so a job created and then abandoned still
+    expires an hour after it was made, exactly as before this change.
+
+    `created_at` is read with a `now` default for the same reason it was
+    before: a job dict without either key is treated as brand new rather than
+    as infinitely old, so a malformed entry is never destroyed on sight.
+
+    The two are combined with max() rather than `last_seen` simply winning. A
+    job cannot have been idle since before it existed, and the only writer of
+    `last_seen` stamps time.time() on a job that already exists, so max() can
+    never change the answer for a correctly written stamp. What it rules out is
+    a creation site that pre-seeds `last_seen` with something other than the
+    current time — `"last_seen": 0` would otherwise mean "idle since 1970" and
+    have the job swept by the very next sweep, seconds after it was created,
+    which is the old bug in a new disguise and invisible in a short test run.
+    """
+    created = jdata.get("created_at", now)
+    seen = jdata.get("last_seen")
+    return created if seen is None else max(seen, created)
+
 
 def _cleanup_expired_jobs():
-    """Remove jobs older than _JOB_TTL_SECONDS to prevent unbounded memory growth."""
+    """Drop jobs idle for more than _JOB_TTL_SECONDS, with their upload dirs.
+
+    Idleness, not age: the old rule measured from `created_at`, so a page that
+    had been open and in use for over an hour had its job (and its uploaded
+    protein and ligand) deleted underneath it while everything still looked
+    fine on screen. The next per-job request then 404'd. The TTL is unchanged;
+    what changed is what it is measured from.
+
+    This is half of the fix. The other half is in the frontend: an expired job
+    is RECOVERABLE — the page re-POSTs its own session to /api/session/restore
+    and carries on — because nothing here can stop a page that is genuinely
+    idle (nobody asked for a heartbeat) from losing its job eventually.
+    """
     now = time.time()
     dirs_to_delete = []
     with _jobs_lock:
         expired = [
             jid
             for jid, jdata in JOBS.items()
-            if now - jdata.get("created_at", now) > _JOB_TTL_SECONDS
-            and jdata.get("status")
-            not in (
-                "generating",
-                "allocating_gpu",
-                "starting",
-                "loading_model",
-                "queued",
-                "finetuning",
-            )
+            if now - _job_idle_since(jdata, now) > _JOB_TTL_SECONDS
+            and jdata.get("status") not in _BUSY_JOB_STATUSES
         ]
         for jid in expired:
             job_data = JOBS.pop(jid, {})
@@ -534,10 +676,52 @@ async def list_jobs(request: Request):
 _MAX_SESSION_BODY = 50 * 1024 * 1024  # 50 MB
 
 
+def _session_block(session: dict, key: str) -> dict:
+    """One nested block of a session payload, as a dict, or {} if it is not one.
+
+    Every field below is dereferenced -- .get() on a block, len() on a string,
+    [-1] on a list -- and a session file is user input, so a field of the wrong
+    TYPE used to be a 500 instead of the 400 it is owed. Reproduced:
+    `"workflow": "s"` raised AttributeError on .get(), `sdfData: 123` raised
+    TypeError in len(), `allGeneratedResults: {"a": 1}` raised KeyError: -1.
+
+    Wrong-typed blocks are dropped rather than rejected, because a session is
+    partly optional by design (no ligand, no active learning, no view state) and
+    "this block is unusable" and "this block is absent" deserve the same
+    treatment. A wrong-typed value inside a block is checked where it is read.
+    """
+    value = session.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _session_results(round_data: dict) -> list:
+    """One round's result list, or [] if it is not a list.
+
+    Everything downstream indexes this by integer position, so a dict or a
+    number here is not a round that can be restored -- and iterating a number
+    raises TypeError, which is a 500.
+    """
+    results = round_data.get("results")
+    return results if isinstance(results, list) else []
+
+
+def _session_text(block: dict, key: str) -> Optional[str]:
+    """A string field of a session block, or None if it is anything else."""
+    value = block.get(key)
+    return value if isinstance(value, str) and value else None
+
+
 @app.post("/api/session/restore")
 async def restore_session(request: Request):
     """Recreate server-side job state from a saved session JSON."""
+    # Both of these are what every other job-CREATING endpoint does, and this
+    # one is now the most frequently called of them: app.js POSTs here by itself
+    # whenever a per-job request answers "Job not found", so a client stuck in a
+    # 404/restore loop is no longer hypothetical, and each pass writes up to
+    # 50 MB and a new JOBS entry.
+    _cleanup_expired_jobs()
     user = request.state.user
+    _check_rate_limit(user, "session-restore")
 
     # ── Size guard ──
     cl = request.headers.get("content-length")
@@ -556,15 +740,15 @@ async def restore_session(request: Request):
     if not isinstance(session, dict) or session.get("version") != 1:
         raise HTTPException(400, "Unsupported session version")
 
-    # ── Per-field size validation ──
-    protein = session.get("protein")
-    ligand = session.get("ligand")
-    if protein and isinstance(protein.get("pdbData"), str):
-        if len(protein["pdbData"]) > _MAX_SESSION_BODY:
-            raise HTTPException(413, "pdbData too large")
-    if ligand and isinstance(ligand.get("sdfData"), str):
-        if len(ligand["sdfData"]) > _MAX_SESSION_BODY:
-            raise HTTPException(413, "sdfData too large")
+    # ── Per-field type and size validation ──
+    protein = _session_block(session, "protein")
+    ligand = _session_block(session, "ligand")
+    protein_data = _session_text(protein, "pdbData")
+    ligand_data = _session_text(ligand, "sdfData")
+    if protein_data and len(protein_data) > _MAX_SESSION_BODY:
+        raise HTTPException(413, "pdbData too large")
+    if ligand_data and len(ligand_data) > _MAX_SESSION_BODY:
+        raise HTTPException(413, "sdfData too large")
 
     # ── New job ──
     job_id = str(uuid.uuid4())[:8]
@@ -577,14 +761,14 @@ async def restore_session(request: Request):
     ligand_filename = None
 
     # ── Write protein PDB ──
-    if protein and protein.get("pdbData"):
-        raw_name = protein.get("filename", "protein.pdb")
+    if protein_data:
+        raw_name = _session_text(protein, "filename") or "protein.pdb"
         safe_name = _sanitize_filename(raw_name)
         ext = Path(safe_name).suffix.lower()
         if ext not in (".pdb", ".cif", ".mmcif"):
             safe_name = safe_name + ".pdb"
         p = job_dir / safe_name
-        p.write_text(protein["pdbData"], encoding="utf-8")
+        p.write_text(protein_data, encoding="utf-8")
         resolved = p.resolve()
         if not str(resolved).startswith(str(UPLOAD_DIR.resolve())):
             p.unlink(missing_ok=True)
@@ -593,14 +777,34 @@ async def restore_session(request: Request):
         protein_filename = safe_name
 
     # ── Write ligand SDF ──
-    if ligand and ligand.get("sdfData"):
-        raw_name = ligand.get("filename", "ligand.sdf")
+    if ligand_data:
+        raw_name = _session_text(ligand, "filename") or "ligand.sdf"
         safe_name = _sanitize_filename(raw_name)
-        ext = Path(safe_name).suffix.lower()
-        if ext not in (".sdf", ".mol", ".mol2", ".pdb"):
-            safe_name = safe_name + ".sdf"
+        # ALWAYS .sdf, whatever the file was originally called.
+        #
+        # `sdfData` is not the uploaded file: every producer of it runs the
+        # molecule through mol_to_sdf_string(), so it is always a mol block. The
+        # extension used to be kept from the original filename, and
+        # read_ligand_mol() dispatches on extension — so a reference ligand
+        # uploaded as .pdb or .mol2 was written as a mol block under that name
+        # and then handed to MolFromPDBFile / MolFromMol2File, which returned
+        # None. ligand-properties and inpainting-mask answered 400, and the
+        # prior-cloud preview answered 200 with a cloud centred on the origin
+        # instead of on the ligand. (.mol happened to work: SDMolSupplier reads
+        # a mol block either way.)
+        #
+        # The protein branch above is NOT the same case and is left alone:
+        # `pdbData` IS the uploaded file's own text, so a .cif upload carries
+        # CIF text under a .cif name and the two agree. original_ligand.sdf
+        # below is already hard-coded .sdf.
+        # Path.stem and not Path.with_suffix(): with_suffix() raises ValueError on a
+        # name with an empty stem, and "." survives _sanitize_filename() — a 500
+        # where a plain filename is owed a 400 at worst. stem also drops any
+        # directory part, which is one more thing that cannot go wrong.
+        stem = Path(safe_name).stem
+        safe_name = f"{stem}.sdf" if stem else "ligand.sdf"
         p = job_dir / safe_name
-        p.write_text(ligand["sdfData"], encoding="utf-8")
+        p.write_text(ligand_data, encoding="utf-8")
         resolved = p.resolve()
         if not str(resolved).startswith(str(UPLOAD_DIR.resolve())):
             p.unlink(missing_ok=True)
@@ -609,21 +813,21 @@ async def restore_session(request: Request):
         ligand_filename = safe_name
 
     # ── Checkpoint / workflow from session ──
-    workflow = session.get("workflow", {})
-    ckpt_path = workflow.get("ckptPath")
-    base_ckpt_path = workflow.get("baseCkptPath")
-    workflow_type = workflow.get("type", "sbdd")
+    workflow = _session_block(session, "workflow")
+    ckpt_path = _session_text(workflow, "ckptPath")
+    base_ckpt_path = _session_text(workflow, "baseCkptPath")
+    workflow_type = _session_text(workflow, "type") or "sbdd"
 
-    # Validate ckpt_path — fall back to baseCkptPath if file doesn't exist
-    if ckpt_path and not Path(ckpt_path).is_file():
+    # Validate ckpt_path — fall back to baseCkptPath if it is not usable
+    if ckpt_path and not _usable_ckpt_path(ckpt_path):
         logger.warning(
-            "[restore] ckpt_path does not exist: %s, falling back to baseCkptPath",
+            "[restore] ckpt_path unusable: %s, falling back to baseCkptPath",
             ckpt_path,
         )
         ckpt_path = base_ckpt_path
-    if ckpt_path and not Path(ckpt_path).is_file():
+    if ckpt_path and not _usable_ckpt_path(ckpt_path):
         logger.warning(
-            "[restore] baseCkptPath also does not exist: %s, clearing ckpt_path",
+            "[restore] baseCkptPath also unusable: %s, clearing ckpt_path",
             ckpt_path,
         )
         ckpt_path = None
@@ -634,45 +838,108 @@ async def restore_session(request: Request):
         _set_user_setting(user, "workflow_type", workflow_type)
 
     # ── Restore generation state ──
-    gen = session.get("generation", {})
-    all_results = gen.get("allGeneratedResults", [])
+    gen = _session_block(session, "generation")
+    all_results = gen.get("allGeneratedResults")
+    # A list, or nothing. `{"a": 1}` here used to raise KeyError: -1 on the
+    # `all_results[-1]` below, and anything non-indexable the equivalent.
+    if not isinstance(all_results, list):
+        all_results = []
 
-    # Populate "results" from latest round so endpoints like
-    # interaction-diagram, save-ligand, etc. work immediately.
-    latest_results = []
+    # Populate "results" so endpoints like interaction-diagram, save-ligand,
+    # active-learning and compute-interactions work immediately.
+    #
+    # `generatedResults` FIRST, and only then the last round. Every index the
+    # client sends — the save checkboxes, the active-learning selection,
+    # compute-interactions' ligand_idx — is a position in the list the user can
+    # see, which is `state.generatedResults`. After Rank & select that list is
+    # the reordered, possibly truncated one, while `allGeneratedResults[-1]`
+    # still holds the untouched round: the two deliberately diverge (the client
+    # replaces `state.generatedResults` with the /rank-select reply and leaves
+    # the round alone). Rebuilding `results` from the round therefore handed the
+    # server a DIFFERENT order from the screen: with a round [A, B, C] ranked to
+    # [B, C], the user's checkbox 0 meant B and the server's index 0 meant A, so
+    # a finetune trained on ligands nobody picked, Save wrote the wrong SDF and
+    # the interaction diagram showed another molecule.
+    #
+    # Restoring from a saved session FILE needs the SAME rule on the client, and
+    # the two have to change together: restoreSession() used to overwrite
+    # `state.generatedResults` with the last round as well, so before this both
+    # sides agreed on the unranked list (losing the saved ranking); this endpoint
+    # alone would have made them disagree, which is worse. app.js applies the
+    # identical preference — if you change the rule here, change it there.
+    last_round_results = []
     if all_results:
         last_round = all_results[-1]
         if isinstance(last_round, dict):
-            latest_results = last_round.get("results", [])
+            last_round_results = _session_results(last_round)
+
+    current_results = gen.get("generatedResults")
+    results_full = None
+    if isinstance(current_results, list) and current_results:
+        latest_results = current_results
+        # Rank & select tags every entry it keeps with `_original_idx` and
+        # stashes the untouched round as `results_full`, which is what
+        # /rank-select re-ranks from and /reset-rank restores. Hand that back
+        # too, or Reset answers 400 and a second ranking would rank the already
+        # truncated list instead of the whole round.
+        #
+        # The tag can also survive a /reset-rank (that endpoint restores the
+        # list but does not strip the tags it wrote in place), so this can be
+        # true when nothing is ranked. Harmless: `results_full` then holds the
+        # same ligands as `results`, so Reset simply returns what is already on
+        # screen instead of refusing.
+        if last_round_results and any(
+            isinstance(r, dict) and r.get("_original_idx") is not None
+            for r in current_results
+        ):
+            results_full = last_round_results
+    else:
+        latest_results = last_round_results
 
     # ── Reconstruct generated_history for diversity dedup ──
     generated_history = []
     for round_data in all_results:
         if isinstance(round_data, dict):
-            for r in round_data.get("results", []):
+            for r in _session_results(round_data):
                 smi = r.get("smiles") if isinstance(r, dict) else None
                 if smi:
                     generated_history.append(smi)
 
-    # ── Extract ref_affinity from restored ligand SDF ──
+    # ── The reference's experimental affinity ──
+    # The payload's own value FIRST. Crawling the file back cannot work and used
+    # to be the only source: `sdfData` is a mol block built by
+    # mol_to_sdf_string() from the parsed molecule, so the SD property tags the
+    # affinity was read from on upload are not in it, and crawl_sdf_affinity()
+    # returned None every time. /affinity-distribution then reported
+    # ref_affinity: null and the plot lost its reference banner — exactly the
+    # value the client carries in the payload as `ligand.refAffinity` precisely
+    # because (as the comment on it says) this endpoint does not return it.
+    #
+    # The crawl is kept as a fallback for a session file old enough not to have
+    # the key, and for the day sdfData does carry tags again.
     ref_affinity = None
-    if ligand_path:
+    if isinstance(ligand.get("refAffinity"), dict) and ligand["refAffinity"]:
+        ref_affinity = ligand["refAffinity"]
+    elif ligand_path:
         try:
             ref_affinity = _crawl_sdf_affinity(ligand_path)
         except Exception:
             pass
 
     # ── Restore original ligand state (for undo-reference, chemical-space) ──
-    orig_lig = session.get("originalLigand")
+    orig_lig = _session_block(session, "originalLigand")
+    orig_sdf = _session_text(orig_lig, "sdf_data")
     original_ligand_keys = {}
-    if orig_lig and isinstance(orig_lig, dict) and orig_lig.get("sdf_data"):
+    if orig_sdf:
+        if len(orig_sdf) > _MAX_SESSION_BODY:
+            raise HTTPException(413, "originalLigand.sdf_data too large")
         orig_sdf_path = job_dir / "original_ligand.sdf"
-        orig_sdf_path.write_text(orig_lig["sdf_data"], encoding="utf-8")
+        orig_sdf_path.write_text(orig_sdf, encoding="utf-8")
         original_ligand_keys = {
             "original_ligand_path": str(orig_sdf_path),
             "original_ligand_smiles": orig_lig.get("smiles", ""),
             "original_ligand_smiles_noH": orig_lig.get("smiles_noH", ""),
-            "original_ligand_sdf": orig_lig.get("sdf_data", ""),
+            "original_ligand_sdf": orig_sdf,
             "original_ligand_properties": orig_lig.get("properties"),
             "original_ligand_num_atoms": orig_lig.get("num_atoms", 0),
             "original_ligand_num_heavy_atoms": orig_lig.get("num_heavy_atoms", 0),
@@ -681,20 +948,48 @@ async def restore_session(request: Request):
         }
 
     # ── Settings for pocket-only mode ──
-    settings = session.get("settings", {})
+    settings = _session_block(session, "settings")
+
+    # A path that is None is left OUT, not stored as None. Two reasons, both of
+    # them live bugs in a restored pocket-only session (no reference ligand):
+    #
+    #  * every reader does `job.get("ligand_path", "")`, whose default only
+    #    applies to a MISSING key — a stored None came straight back, and
+    #    read_ligand_mol(None) raises TypeError inside Path(), so Property Space
+    #    and Chemical Space answered 500 where they should answer a clean 400;
+    #  * /generate tests membership, `has_ligand = "ligand_path" in job`, so a
+    #    stored None read as "this job has a ligand" and the de novo branch was
+    #    never taken. `"protein_path" not in job` is tested the same way.
+    #
+    # Every other job-creation site omits the keys it has no value for, so this
+    # also makes a restored job the same shape as an uploaded one.
+    file_keys = {
+        k: v
+        for k, v in (
+            ("protein_path", protein_path),
+            ("protein_filename", protein_filename),
+            ("ligand_path", ligand_path),
+            ("ligand_filename", ligand_filename),
+        )
+        if v is not None
+    }
 
     job = {
         "job_id": job_id,
         "user": user,
-        "protein_path": protein_path,
-        "protein_filename": protein_filename,
-        "ligand_path": ligand_path,
-        "ligand_filename": ligand_filename,
+        **file_keys,
         "status": "restored",
         "created_at": time.time(),
         "ckpt_path": ckpt_path,
         "workflow_type": workflow_type,
-        "iteration_idx": gen.get("iterationIdx", 0),
+        # An int, or 0: it is handed back to the client and used to number the
+        # next round, and a string or a dict there is simply not a round number.
+        "iteration_idx": (
+            gen["iterationIdx"]
+            if isinstance(gen.get("iterationIdx"), int)
+            and not isinstance(gen.get("iterationIdx"), bool)
+            else 0
+        ),
         "all_results": all_results,
         "results": latest_results,
         "generated_history": generated_history,
@@ -706,16 +1001,25 @@ async def restore_session(request: Request):
         ),
         **original_ligand_keys,
     }
+    # Only when Rank & select was in effect; see above. Absent otherwise, which
+    # is the state rank_select() itself expects before its first run.
+    if results_full is not None:
+        job["results_full"] = results_full
 
     # ── Active learning finetuned checkpoint ──
-    al = session.get("activeLearning", {})
-    al_ckpt = al.get("ckptPath")
+    al = _session_block(session, "activeLearning")
+    al_ckpt = _session_text(al, "ckptPath")
     al_valid = False
-    if al_ckpt and Path(al_ckpt).is_file():
+    # Same containment rule as workflow.ckptPath above, and as /swap-checkpoint:
+    # save_checkpoint() only ever writes paths under CKPTS_DIR, so a saved
+    # finetune always passes, and a payload naming anything else cannot make the
+    # worker load it. al_valid stays False, which is exactly how app.js learns
+    # the finetune is gone.
+    if al_ckpt and _usable_ckpt_path(al_ckpt):
         job["finetuned_ckpt_path"] = al_ckpt
         al_valid = True
     elif al_ckpt:
-        logger.warning("[restore] AL ckpt does not exist, skipping: %s", al_ckpt)
+        logger.warning("[restore] AL ckpt unusable, skipping: %s", al_ckpt)
 
     with _jobs_lock:
         JOBS[job_id] = job
@@ -2101,6 +2405,13 @@ async def save_checkpoint(job_id: str, body: SaveCheckpointRequest, request: Req
 
     # Update job to use permanent path
     job["finetuned_ckpt_path"] = str(dest)
+    # The stored download URL described the copy in the job directory and is now
+    # a second, stale answer to "where is the finetuned checkpoint": the job
+    # directory's copy is expendable from here on (the TTL sweep deletes it),
+    # while `dest` is permanent. Dropping it makes the generation payload read
+    # the permanent path straight off the shared filesystem, the same way every
+    # ordinary checkpoint reaches the worker.
+    job.pop("finetuned_ckpt_url", None)
     _set_user_setting(user, "ckpt_path", str(dest))
 
     logger.info("[save-checkpoint] user=%s saved %s -> %s", user, src_path, dest)
@@ -3798,18 +4109,55 @@ def _proxy_active_learning(job_id: str, req: dict):  # NOSONAR
                 or _get_user_setting(job.get("user", ""), "ckpt_path")
             )
 
+        # A NEW worker job id for every round, not the one "al_{job_id}" it used
+        # to be for the whole session. This is the only server-side lever on a
+        # real bug, so it is worth stating exactly:
+        #
+        # worker.py downloads the finetuned checkpoint to a FIXED path,
+        # `job_dir / "finetuned_last.ckpt"`, and skips the download when that
+        # path already `exists()`. Its job_dir is `WORK_DIR / job_id` -- the id
+        # the server sends. With one id for the session, round 2 downloaded
+        # round 1's checkpoint and left the file there; round 3 found it, skipped
+        # the download, and finetuned from ROUND 1 again, throwing round 2's
+        # training away while the UI reported success. Every job, not only
+        # rebuilt ones.
+        #
+        # Serving a per-round FILENAME would not have fixed it: the download
+        # destination is hard-coded in worker.py, so the URL does not decide
+        # where the file lands. A per-round job id does, because it moves the
+        # whole directory, and worker.py needs no change.
+        #
+        # Not locked, in keeping with the rest of this function: two rounds on
+        # one job cannot overlap (the busy-status checks in /active-learning
+        # refuse the second), so this counter has a single writer.
+        job["al_rounds_started"] = job.get("al_rounds_started", 0) + 1
+        al_job_id = f"al_{job_id}_r{job['al_rounds_started']}"
+
         worker_payload = {
-            "job_id": f"al_{job_id}",
+            "job_id": al_job_id,
             "protein_url": _worker_file_url(job_id, Path(job["protein_path"]).name),
             "protein_filename": Path(job["protein_path"]).name,
             "ligand_sdf_strings": ligand_sdf_strings,
             "ckpt_path": ckpt,
+            # Derived from where the checkpoint actually is, not assumed to be
+            # finetuned_last.ckpt in this job's directory — see
+            # _finetuned_ckpt_url(). The explicit-checkpoint condition is
+            # unchanged: a checkpoint the user picked by hand must not be
+            # overridden by the finetuned one.
             "finetuned_ckpt_url": (
-                _worker_file_url(job_id, "finetuned_last.ckpt")
-                if job.get("finetuned_ckpt_path")
-                and not (explicit_ckpt and explicit_ckpt != job.get("ckpt_path"))
+                _finetuned_ckpt_url(job_id, job)
+                if not (explicit_ckpt and explicit_ckpt != job.get("ckpt_path"))
                 else None
             ),
+            # One cosmetic consequence of serving no URL for a SAVED checkpoint:
+            # worker.py sets is_continuation=bool(finetuned_ckpt_url), which
+            # active_learning.py uses only to choose between the progress
+            # messages "Loading previous LoRA model..." and "Loading base
+            # model..." (checked: it changes nothing else — ckpt_path is what is
+            # actually loaded). A round continuing from a saved finetune now says
+            # "base model", which is defensible — that checkpoint IS this round's
+            # base — but it is not what it used to say. worker.py is not ours to
+            # change, so this is recorded rather than fixed.
             "lora_rank": req.get("lora_rank", 16),
             "lora_alpha": req.get("lora_alpha", 32),
             "lr": req.get("lr", 5e-4),
@@ -3828,8 +4176,8 @@ def _proxy_active_learning(job_id: str, req: dict):  # NOSONAR
 
         job["progress"] = 5
 
-        # Poll worker for AL job progress
-        al_job_id = f"al_{job_id}"
+        # Poll worker for AL job progress (al_job_id was fixed above, before the
+        # payload, so the worker is polled under the id it was given).
         al_timeout = int(os.environ.get("FLOWR_AL_TIMEOUT", "3600"))
         poll_deadline = time.time() + al_timeout
         while time.time() < poll_deadline:

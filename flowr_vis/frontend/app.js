@@ -4,9 +4,605 @@
 
 const API_BASE = '';
 
+/* ==========================================================================
+   Forgotten-job recovery
+   --------------------------------------------------------------------------
+   The server drops a job (and deletes its upload directory — the protein and
+   the ligand with it) once it has been idle for its TTL. An open page is
+   therefore walking around with a job id the server may no longer have, and
+   it finds out only when the next per-job request comes back 404. Before
+   this, that 404 was the end of the Interactions panel, Generate, Save ligand
+   and the prior-cloud preview, with nothing on screen to say why.
+
+   It does not have to be. The page already holds everything the server needs
+   to rebuild its side: _buildSessionPayload() embeds the protein PDB text,
+   the ligand SDF and every generated round, and POST /api/session/restore
+   consumes exactly that and hands back a fresh job id. So a lost job is
+   recovered QUIETLY, in place, and the request that discovered it is retried
+   once against the new id.
+
+   Everything about that lives in authFetch below, the one funnel every fetch
+   call site in this file goes through — there is no raw `fetch` here outside
+   it, and there are over fifty call sites. A per-call-site fix would have had
+   to be written fifty times and would have been missed on the fifty-first.
+   ========================================================================== */
+
+/* The server's exact 404 body for a job it no longer has. _get_user_job()
+   (server.py) is the only place that raises it, and every per-job endpoint
+   goes through that function, so this one string covers all of them.
+
+   Matched exactly, because the server's OTHER 404s must not start a recovery
+   and the detail is the only thing that distinguishes them:
+     - "File not found."  GET /files/{job}/{name}, a missing file inside a job
+                          that still exists;
+     - "Not Found"        FastAPI's own answer to an unknown route, which no
+                          amount of re-registering could fix.
+   A missing ligand index is not in that list because it is a 400, not a 404
+   (_ERR_LIGAND_IDX_RANGE), and so is create_denovo_job()'s "SBDD pocket-only
+   mode requires an existing job_id" — the one call that answers a forgotten
+   job with something other than this detail, and whose caller ignores the
+   non-OK reply anyway; the prior-cloud preview that follows it does 404 here
+   and does recover. Neither reaches the check below at all. */
+const _JOB_GONE_DETAIL = 'Job not found';
+
+/* The last recovery's outcome: the job id that was found to be gone, and the
+   one that replaced it. This is the second half of single-flight.
+
+   The in-flight promise in _rematerializeJob() covers requests whose 404s
+   overlap. These two cover the ones that do not: the results panel fires
+   several per-job requests together, and a slow one can come back 404 well
+   after a faster one's recovery has already finished. Without this memo that
+   straggler would start a SECOND /api/session/restore, create a second job
+   and overwrite state.jobId with it, throwing away the job the earlier
+   requests had just been re-addressed to. With it, the straggler is simply
+   re-addressed to the job that already replaced its own. */
+let _jobRecoveredFrom = null;
+let _jobRecoveredTo = null;
+
+/* WHAT that recovery failed to rebuild, as a set of _LOSS_BLOCKS keys. Written
+   by the same recovery that writes the pair above.
+
+   A recovery is silent only when it is faithful. Where it is not, the user is
+   told (_reportRecoveryLosses) and the requests whose RESULT would depend on
+   the missing piece are refused — see _recoveryBlocks(). Carrying on with a
+   quietly wrong answer is worse than the 404 this feature replaced: the 404 at
+   least stopped the user.
+
+   A MAP of kind -> the SET of sentences the user was shown for it, keyed so
+   that a rule can be looked up per kind and so that a SECOND recovery can carry
+   forward what the first one never resolved.
+
+   A set of sentences and not one sentence, because a kind can be lost more than
+   once in a single recovery: _reuploadAdmeModels() pushes a loss per failed row,
+   so losing the models for Caco2 and hERG together produced two `adme` entries.
+   Collapsing them named only the last, and then the refusal told the user to put
+   back "what the message above says was lost" when no message had ever mentioned
+   Caco2 — they fixed hERG and were refused again with nothing to go on. The
+   refusal now names every outstanding sentence itself, so the two cannot
+   disagree even if the toast has been dismissed.
+
+   A map and not a boolean, which is what it used to be, because one boolean
+   made every loss block every run. state._conformerJobId is never cleared after
+   an upload or a conformer pick, so any session that had ever generated
+   conformers from a SMILES was judged lossy on every recovery, and pressing
+   Generate then produced `Generation failed: {"detail":"Job not found"}` — the
+   exact message this whole change exists to remove — alongside a toast about
+   conformers that had nothing to do with generating. */
+let _jobRecoveredLosses = new Map();
+
+// The in-progress repair of a recovered job, or null. A run-starting request
+// awaits it: see the barrier at the top of authFetch() for why state.jobId
+// having moved is not enough to make such a request safe to send.
+let _repairInFlight = null;
+
+/**
+ * Which kind of run a request starts, or null if it starts none.
+ *
+ * These three are the requests that begin GPU work from inputs a recovery can
+ * fail to rebuild. Everything else the page asks for — interaction diagrams,
+ * properties, chemical and property space, affinity distributions, saving
+ * ligands — reads only the ligands and the protein, both of which are rebuilt
+ * exactly, so those go ahead whatever else was lost.
+ *
+ * Matched on the whole path, not a substring: `/generate-conformers` must not
+ * be caught by `/generate`.
+ */
+function _runKind(url) {
+    const [path] = String(url).split('?');
+    if (path === `${API_BASE}/generate`) return 'generate';
+    if (path.startsWith(`${API_BASE}/active-learning/`)) return 'activeLearning';
+    if (path.startsWith(`${API_BASE}/select-conformer/`)) return 'selectConformer';
+    return null;
+}
+
+function _isRunStartingRequest(url) {
+    return _runKind(url) !== null;
+}
+
+/**
+ * For each thing a recovery can lose, which kinds of run it actually stops.
+ *
+ * Read from the request each run sends, not from intuition:
+ *
+ *  - `priorCenter` — the uploaded file _resolve_prior_center() reads while
+ *    sampling. A generation field; absent, sampling falls back to the default
+ *    centre with no error at all.
+ *  - `adme` — `adme_filter[].model_url`, which the worker downloads for a
+ *    generation run. Also a generation field.
+ *  - `finetune` — the checkpoint itself: the model a run samples from AND the
+ *    base the next finetuning round continues from. The only loss that stops
+ *    both.
+ *  - `conformers` — the server-computed conformer list, which only
+ *    /select-conformer reads. The session payload does not carry it, so every
+ *    recovery loses it; that is why it must not be allowed to stop a run.
+ *
+ * ActiveLearningRequest carries job_id, indices, prev_round_iterations, the
+ * LoRA hyperparameters and ckpt_path — no adme_filter and no prior centre — so
+ * neither of those can change a finetuning round's result.
+ */
+const _LOSS_BLOCKS = {
+    priorCenter: {
+        runs: ['generate'],
+        // Only a run that will READ the file. prior_center_filename goes into
+        // the payload inside `if (mode === 'fragment_growing')`, and only when
+        // no centre has been placed by hand — placed coordinates take priority,
+        // and in THAT branch they travel as prior_center_coords. Blocking
+        // unconditionally meant: fragment growing with an uploaded .xyz, an idle
+        // recovery loses it, the user switches to de novo — and Generate was
+        // refused for a file the run would not have opened, with the panel
+        // hidden so there was no way to re-upload. Generation was dead for the
+        // rest of the session.
+        //
+        // Read from the BODY, not from state. The body is what will be sent; the
+        // state can move between building it and sending it (the repair this
+        // gate waits for takes as long as the uploads take, and the viewer's
+        // placement listeners stay live because _freezeSidebar() disables the
+        // pane, not the canvas). A centre committed inside that window made a
+        // state-reading predicate pass while the body still carried no
+        // coordinates and still named the lost file.
+        stillMatters: (req) => {
+            const mode = req && 'gen_mode' in req ? req.gen_mode : state?.genMode;
+            if (mode !== 'fragment_growing') return false;
+            // The body is authoritative when it exists: coordinates are written
+            // only in the fragment-growing branch, so their absence there means
+            // this run has none. A click in substructure mode also sets
+            // state._priorPlacedCenter, and that one never becomes
+            // prior_center_coords, which is why state cannot stand in for it.
+            if (req && 'gen_mode' in req) return !req.prior_center_coords;
+            return !state?._priorPlacedCenter;
+        },
+    },
+    adme: {
+        runs: ['generate'],
+        // Only while this REQUEST carries a filter whose model the recovery
+        // emptied. The body says which filters are in the run — none at all when
+        // #filter-adme is off (buildAdmeFilterPayload returns null), and none for
+        // a row that has been removed — and the marked rows say which NAMES lost
+        // a model.
+        //
+        // Matched on the name alone, deliberately. The body's own model_url is
+        // not evidence either way: the gate rewrites `/files/<old>/` to
+        // `/files/<new>/` throughout the body before this runs, and it does that
+        // unconditionally (it has to — see _gateRunStartingRequest), so a model
+        // that was NEVER put back still arrives here with a plausible-looking
+        // URL under the new job id. Reading it would have let exactly the run
+        // this rule exists to stop go through.
+        stillMatters: (req) => {
+            const filters = Array.isArray(req?.adme_filter) ? req.adme_filter : [];
+            if (filters.length === 0) return false;
+            const lost = _lostAdmeNames();
+            return filters.some(f => lost.has(f?.name));
+        },
+        // Separate from stillMatters(), and answering a different question: not
+        // "can this loss still reach THIS run" but "has the user dealt with it at
+        // all". A session can have several ADMET filters and lose more than one
+        // model, so one successful re-upload must not clear the kind. Reads the
+        // DOM because there is no request in hand here, and reads it fresh so it
+        // is also right when a marked row was removed instead of refilled.
+        unresolved: () => _lostAdmeNames().size > 0,
+    },
+    // REPORTED, never refused — and the two have to agree.
+    //
+    // The repair already makes the page and the server consistent: the payload
+    // sent workflow.ckptPath = _initialCkptPath for an unsaved finetune, so the
+    // rebuilt job runs that same checkpoint, and the repair
+    // resets _alFinetuned, _alCkptPath, _alCheckpointSaved, _alRound and
+    // _selectedCkptPath and rewrites the model card to match. Nothing is
+    // silently wrong, and the message says what will happen: "the next round
+    // continues from the checkpoint it was registered with".
+    //
+    // _initialCkptPath is NOT "the base checkpoint" in the user's sense: it is
+    // whatever was registered on the landing page, and a mid-session swap
+    // (confirmLoadCheckpoint) moves _selectedCkptPath without touching it. So a
+    // session that swapped and then finetuned comes back on the landing-page
+    // checkpoint, not the swapped one. The card is set from the same variable,
+    // and server.py reads workflow.ckptPath, so the three agree — but the
+    // message has to say which checkpoint it means, because the user cannot
+    // guess it.
+    //
+    // Refusing on top of that contradicted the message and had no exit. Both
+    // Generate and finetuning were blocked until a finetune completed or the
+    // checkpoint was swapped — but finetuning was one of the blocked runs, and
+    // the active checkpoint's own swap button is disabled, so a deployment with
+    // one checkpoint in ckpts/sbdd and one in ckpts/lbdd left no way out at all.
+    finetune: { runs: [] },
+    conformers: {
+        runs: ['selectConformer'],
+        // Reachable, via the click's OWN 404. _selectConformer()'s
+        // `state._conformerJobId !== jobId` check passes (no recovery has
+        // happened yet), POST /select-conformer/<gone> answers 404, the recovery
+        // nulls _conformerJobId and records this loss, and the retry is refused
+        // here. A repair that throws outright is a second route, since that
+        // marks every kind lost. An earlier version of this comment claimed the
+        // rule could never fire, on the assumption that the recovery always
+        // precedes the click.
+    },
+};
+
+/**
+ * The user has put back something a recovery lost, so stop refusing runs for it.
+ *
+ * Without this the refusal is permanent: the loss set is written once per
+ * recovery and never revised, so re-choosing the prior-centre file left Generate
+ * failing with the same message for the rest of the session — the page telling
+ * the user to fix something and then ignoring that they had.
+ *
+ * Called from the ordinary success paths, not from the repair: it is the same
+ * event either way (that input now exists on the server), and the ordinary path
+ * is the one the user takes.
+ *
+ * `adme` is the one kind a single success does not settle, because a session can
+ * have several ADMET filters and lose more than one model. The repair marks each
+ * entry it had to clear with `dataset.modelLost`, so the kind is cleared only
+ * once no entry still carries the marker.
+ */
+function _recoveryLossFixed(kind) {
+    if (!_jobRecoveredLosses.has(kind)) return;
+    // `adme` is the one kind a single success does not settle; its rule says so
+    // with unresolved(). NOT stillMatters(), which asks whether the loss can
+    // still affect a run — for the prior centre that stays true while the mode
+    // is fragment growing, so reusing it here meant a successful re-upload never
+    // cleared the block.
+    const rule = _LOSS_BLOCKS[kind];
+    if (rule?.unresolved && rule.unresolved()) return;
+    _jobRecoveredLosses.delete(kind);
+    console.info(`Recovery loss "${kind}" has been made good; runs needing it are allowed again.`);
+}
+
+/**
+ * The names of the ADMET filters whose model a recovery could not put back.
+ *
+ * Names and not a count, so a request can be judged filter by filter: the body
+ * carries the filters this run will apply, and only the ones that both lost a
+ * model and are still in the run can affect it.
+ */
+function _lostAdmeNames() {
+    const names = new Set();
+    document.querySelectorAll('#adme-filter-entries .adme-entry[data-model-lost]')
+        .forEach((entry) => {
+            const name = entry.querySelector('.adme-name')?.value?.trim();
+            if (name) names.add(name);
+        });
+    return names;
+}
+
+/**
+ * Every sentence still outstanding, in {kind, message} form, deduplicated.
+ *
+ * One reading of the map for both the toast and the refusal, so that the two
+ * cannot describe different subsets of the same problem.
+ */
+function _outstandingLossReport() {
+    const seen = new Set();
+    const out = [];
+    for (const [kind, messages] of _jobRecoveredLosses) {
+        for (const message of messages) {
+            if (seen.has(message)) continue;
+            seen.add(message);
+            out.push({ kind, message });
+        }
+    }
+    return out;
+}
+
+/**
+ * The outstanding losses as prose, with the number agreement the readers need.
+ *
+ * ONE place that turns the fragments into a sentence, because there are two
+ * readers — the sticky toast and the gate's refusal — and when they disagreed
+ * about which losses they were describing, the refusal told the user to put back
+ * something no message had named.
+ *
+ * NUMBERED rather than comma-joined. Each fragment is written to follow "…but "
+ * and is a whole sentence ending in a full stop, and the finetune one is two
+ * sentences with an em dash of its own, so "a, and b." put a full stop in front
+ * of a lowercase word and read as a mistake. The numbers also tell the user how
+ * many things they have to put back before a run will start, which is the thing
+ * they actually need to know.
+ *
+ * @returns {{count: number, list: string, parts: string, those: string}}
+ */
+function _formatLosses(losses) {
+    // Deduplicated here, so both readers get it: several losses can carry the
+    // same sentence (a repair that failed outright reports every kind with one
+    // explanation) and the user does not need to read it four times.
+    const sentences = [...new Set(losses.map(l => l.message))];
+    const many = sentences.length > 1;
+    return {
+        count: sentences.length,
+        list: many
+            ? sentences.map((s, i) => `(${i + 1}) ${s}`).join(' ')
+            : (sentences[0] || ''),
+        parts: many ? 'parts of it' : 'part of it',
+        those: many ? 'those' : 'that',
+    };
+}
+
+/**
+ * Would sending this request run on something the recovery could not rebuild?
+ *
+ * `body` is the request body as it will go out, so that a rule can judge the
+ * run that is actually being made rather than the state it was built from. The
+ * two drift: this gate waits for the repair, and the page stays live while it
+ * does.
+ */
+function _recoveryBlocks(url, body) {
+    const kind = _runKind(url);
+    if (!kind) return false;
+    // The losses belong to the job that was recovered. Once the page has moved
+    // off it — a fresh upload, a reset, a restore from a file — they describe a
+    // session that is no longer on screen, and refusing a run on the NEW one
+    // would be the same over-blocking in another costume. _jobRecoveredTo is
+    // written in the same breath as the loss set, so it is never null here while
+    // the set is non-empty.
+    if (_jobRecoveredTo && state?.jobId !== _jobRecoveredTo) return false;
+    let req = null;
+    if (typeof body === 'string') {
+        try {
+            req = JSON.parse(body);
+        } catch {
+            req = null;      // a FormData or a non-JSON body: the rules fall back
+        }
+    }
+    for (const lost of _jobRecoveredLosses.keys()) {
+        const rule = _LOSS_BLOCKS[lost];
+        if (!rule || !rule.runs.includes(kind)) continue;
+        // A rule may ask whether the loss can still affect THIS run, reading the
+        // request itself (`req`) rather than the live state, which can have moved
+        // since the body was built. Where it says no, the run goes ahead:
+        // refusing a run whose result cannot depend on what was lost is the same
+        // over-blocking in a finer grain, and the user has no way to clear a
+        // block they did not cause.
+        if (rule.stillMatters && !rule.stillMatters(req)) continue;
+        return true;
+    }
+    return false;
+}
+
+/**
+ * The gate EVERY request that starts a run passes on its way out.
+ *
+ * This is the whole rule in one place, and it has to be on the outbound path.
+ * The two checks it replaces sat inside conditions — one inside `if
+ * (_repairInFlight)`, one inside the 404 handler — so a run was only ever
+ * refused while a repair was still running, or when the request itself came
+ * back 404. After a LOSSY RECOVERY HAD FINISHED neither was true: state.jobId
+ * was valid, POST /generate answered 200, and a real run started that sampled
+ * from the default prior centre and reported success. That is exactly the
+ * outcome the rule exists to prevent, and it was reachable by the ordinary
+ * route — press Generate a second time after reading the loss message.
+ *
+ * Three things happen here, in this order, and the order matters:
+ *
+ *  1. Wait for a repair in flight, so the decision is made on the real loss set
+ *     rather than on the pessimistic default it starts from.
+ *  2. Re-address the request. A body built before or during a recovery can name
+ *     the job that is gone, and in the ADMET case the stale name is inside
+ *     `adme_filter[].model_url` where no job-id test can see it. Both rewrites
+ *     are no-ops when the old id does not occur.
+ *  3. Refuse, if what was lost is something THIS kind of run depends on.
+ *
+ * Throwing, not answering with a 404: the request was never sent, so there is
+ * no server reply to hand back, and the catch around it is where the user is
+ * looking. The 404 gate used to return the server's original 404 instead, which
+ * meant the same condition produced two different outcomes depending on how it
+ * was reached — one of them a bare `{"detail":"Job not found"}`.
+ *
+ * Two of the three callers show e.message: startGeneration() puts it in a toast
+ * AND the failure card, and startActiveLearning() writes it into
+ * #al-error-message. _selectConformer() does NOT — its catch says only "Failed
+ * to select conformer", so a conformer run refused here loses the detail. It CAN
+ * reach this gate, by its own click's 404 (see the note on `conformers` in
+ * _LOSS_BLOCKS); an earlier version of this paragraph said it could not, and
+ * before that one claimed all three showed the message.
+ *
+ * @returns {Promise<{url: string, options: object}>} the request to send.
+ */
+async function _gateRunStartingRequest(url, options) {
+    if (!_isRunStartingRequest(url)) return { url, options };
+    if (_repairInFlight) await _repairInFlight;
+    if (_jobRecoveredFrom && _jobRecoveredTo) {
+        url = _urlWithJobId(url, _jobRecoveredFrom, _jobRecoveredTo);
+        options = {
+            ...options,
+            body: _bodyWithJobId(options.body, _jobRecoveredFrom, _jobRecoveredTo),
+        };
+    }
+    if (_recoveryBlocks(url, options.body)) {
+        console.warn(
+            `Refusing ${url}: the recovery could not rebuild `
+            + `${[..._jobRecoveredLosses.keys()].join(', ')}, which this run needs.`,
+        );
+        // Naming every outstanding sentence, rather than saying "see the message
+        // above": that message is a toast the user may have dismissed, and with
+        // several losses it never listed them all anyway. Same formatter as the
+        // toast, so the two always describe the same set in the same words.
+        const { list, parts, those } = _formatLosses(_outstandingLossReport());
+        throw new Error(
+            'This run was not started: the session had to be registered again and '
+            + `${parts} could not be rebuilt — ${list}`
+            + ` Put ${those} back, then try again.`
+        );
+    }
+    return { url, options };
+}
+
+/**
+ * Is `jobId` still the job this page is on — counting a job that was
+ * re-registered after the server forgot it as the same job?
+ *
+ * For a caller that captured state.jobId before an await and compares it
+ * after. A bare `!==` is wrong for that now: a recovery replaces state.jobId
+ * mid-flight, and such a guard would read the change as "RESET, or another
+ * session loaded" and throw away an answer that is in fact about the session
+ * still on screen.
+ *
+ * There are two such guards in this file and both were broken by it, in the
+ * same way and silently: the prior-cloud preview dropped a cloud it had just
+ * fetched, and _loadRefProperties() dropped a 200 and left the Properties tab
+ * reading "Loading properties…" for ever. Both are features the forgotten job
+ * used to break outright, so both would have gone on being broken for a new
+ * reason with the recovery working perfectly underneath them.
+ *
+ * A RESET or a real session restore still reads as stale, which is what those
+ * guards are there for: neither sets the memo, so neither can match here.
+ */
+function _isCurrentJob(jobId) {
+    if (state.jobId === jobId) return true;
+    return !!jobId && jobId === _jobRecoveredFrom && state.jobId === _jobRecoveredTo;
+}
+
+/**
+ * Does this request actually name `jobId`?
+ *
+ * Asked BEFORE a recovery is started, not after it, so that a 404 from a
+ * request addressed to some OTHER job cannot set a pointless re-registration
+ * going. There is one such request in the app: POST /select-conformer/{id}
+ * uses the conformer job (state._conformerJobId), which holds server-computed
+ * conformers the session payload does not carry and so could not be rebuilt
+ * from it anyway.
+ *
+ * Two places to look, because the job id is in the path for every per-job
+ * endpoint except POST /generate, which carries it in the body (and POST
+ * /active-learning/{job_id}, which carries it in both).
+ */
+function _requestNamesJobId(url, body, jobId) {
+    if (!jobId) return false;
+    const [path] = String(url).split('?');
+    // Whole path segments, not a substring search: the id is 8 hex-ish
+    // characters, short enough to turn up by accident inside a query value.
+    if (path.split('/').includes(jobId)) return true;
+    if (typeof body !== 'string') return false;
+    try {
+        const parsed = JSON.parse(body);
+        return !!parsed && typeof parsed === 'object' && parsed.job_id === jobId;
+    } catch {
+        return false;
+    }
+}
+
+/** Replace whole path segments equal to `oldId`. Query string left alone. */
+function _urlWithJobId(url, oldId, newId) {
+    const [path, query] = String(url).split('?');
+    const rewritten = path.split('/').map(seg => (seg === oldId ? newId : seg)).join('/');
+    return query === undefined ? rewritten : `${rewritten}?${query}`;
+}
+
+/**
+ * Re-address a JSON body from `oldId` to `newId`.
+ *
+ * Two things in a body can name a job:
+ *
+ *  - the top-level `job_id`. POST /generate is why this matters: it is the one
+ *    per-job endpoint whose job id is in the BODY and not in the path, so
+ *    rewriting only the URL would retry Generate against the job that has just
+ *    been established to be gone. Parsed and re-serialised rather than
+ *    string-replaced, because an 8-character job id is short enough to collide
+ *    with something else in a payload that also carries SMILES, filenames and
+ *    float lists.
+ *
+ *  - a `/files/{job_id}/{name}` URL. The ADMET model the worker downloads is
+ *    passed as one of these inside `adme_filter[].model_url`, built when the
+ *    file was uploaded and so pointing into the deleted job directory. The
+ *    recovery re-uploads the file under the same name before any retry, so the
+ *    same path under the NEW id is the file the worker wants. Rewritten as
+ *    text, on the whole body, because `/files/<the exact 8-char id>/` cannot
+ *    occur in a SMILES string or a coordinate list, and because it then covers
+ *    any future job-scoped URL without this function having to know the field.
+ *
+ * A FormData body (the uploads) names its job only in the path and is handed
+ * back untouched, which is safe to re-send because fetch serialises a FormData
+ * afresh for each request rather than consuming it.
+ */
+function _bodyWithJobId(body, oldId, newId) {
+    if (typeof body !== 'string') return body;
+    let out = body;
+    try {
+        const parsed = JSON.parse(out);
+        if (parsed && typeof parsed === 'object' && parsed.job_id === oldId) {
+            out = JSON.stringify({ ...parsed, job_id: newId });
+        }
+    } catch {
+        /* not JSON: the /files/ rewrite below still applies */
+    }
+    return out.replaceAll(`/files/${oldId}/`, `/files/${newId}/`);
+}
+
+/**
+ * @param {string} url
+ * @param {object} [options]  Ordinary fetch init, plus one extra member:
+ *   `skipJobRecovery: true` opts the call out of the recovery below and hands
+ *   a 404 straight back. Three callers want that: the /api/session/restore
+ *   POST that performs the recovery (it must not be able to recover from its
+ *   own failure), and the two progress pollers, which have to report their run
+ *   as LOST rather than silently re-address a poll at a job that was never
+ *   running. fetch ignores init members it does not know, so it is left in
+ *   place rather than deleted.
+ */
 async function authFetch(url, options = {}) {
     options.credentials = 'include';
-    return fetch(url, options);
+    // ── The outbound gate for anything that starts a run ──
+    const gated = await _gateRunStartingRequest(url, options);
+    url = gated.url;
+    options = gated.options;
+    // Which job this request is about, taken BEFORE the fetch: a recovery
+    // replaces state.jobId, so afterwards there is no way to recover what the
+    // request was addressed to. `state` is declared below this function but is
+    // long since initialised by the time any call reaches here.
+    const jobIdAtIssue = state?.jobId ?? null;
+    const resp = await fetch(url, options);
+
+    if (resp.status !== 404 || options.skipJobRecovery) return resp;
+    if (!_requestNamesJobId(url, options.body, jobIdAtIssue)) return resp;
+    // clone(), because the caller still has to read this body on every path
+    // that does not end in a retry. Only ever reached on a 404, whose body is
+    // a few dozen bytes, so nothing is buffered on the happy path.
+    const detail = await resp.clone().json().then(b => b?.detail).catch(() => null);
+    if (detail !== _JOB_GONE_DETAIL) return resp;
+
+    // Recovery declined or failed (server down, a restore in flight, a 413 on
+    // an oversized session). _jobIdReplacing() never rejects, so there is no
+    // unhandled rejection here; the caller gets the original 404 and its own
+    // error path, which is what it would have had anyway.
+    const newJobId = await _jobIdReplacing(jobIdAtIssue);
+    if (!newJobId || newJobId === jobIdAtIssue) return resp;
+
+    // The retry is a second outbound send, so it passes the SAME gate: the
+    // recovery this request's own 404 just triggered may have lost something
+    // this run needs. _gateRunStartingRequest() also waits for the repair, which
+    // matters here because _jobIdReplacing() deliberately does not — the pollers
+    // must not block on a repair — and the memo it answers from carries the
+    // pessimistic "everything is lost" default until the repair finishes.
+    const retry = await _gateRunStartingRequest(
+        _urlWithJobId(url, jobIdAtIssue, newJobId),
+        { ...options, body: _bodyWithJobId(options.body, jobIdAtIssue, newJobId) },
+    );
+
+    // Plain fetch, not authFetch: that IS the no-infinite-loop guarantee. One
+    // retry, never re-entering this function, so a retry that 404s again (or
+    // 500s) is handed to the caller exactly as it arrived. `credentials` is
+    // already on `options` from the top of this function.
+    return fetch(retry.url, retry.options);
 }
 
 /**
@@ -2223,6 +2819,7 @@ async function submitSmiles() {
 
         // Store job_id from conformer generation
         state._conformerJobId = data.job_id;
+        _recoveryLossFixed('conformers');
 
         // Show conformer picker
         _renderConformerGrid(data.conformers, data.job_id);
@@ -2290,6 +2887,21 @@ function _renderConformerGrid(conformers, jobId) {
 }
 
 async function _selectConformer(jobId, confIdx, conformers) {
+    // The conformer list lives only inside the server's job — /generate-conformers
+    // computes it there and the session payload carries no `conformers` — so it
+    // cannot survive the job being dropped and re-registered. state._conformerJobId
+    // is the authority on whether it is still there: _repairRecoveredJob() clears it
+    // on a recovery and _resetAppState() clears it on RESET, and either way this grid
+    // is now showing conformers nothing on the server has. `jobId` is the id this
+    // grid was built for and cannot be re-addressed (the recovered job has no
+    // conformer list to re-address it to), which is why the check is here and not in
+    // authFetch: without it the POST either 404'd with no recovery or, after one,
+    // answered 400 "No conformers generated for this job."
+    if (state._conformerJobId !== jobId) {
+        showToast('The conformer list has expired — generate the conformers again '
+            + 'from the SMILES.', 'error');
+        return;
+    }
     setBadge('loading', 'Loading conformer…');
 
     _beginRefChange();
@@ -2975,6 +3587,16 @@ function _updateSubstructurePriorCloud() {
     }
     // Set the placed center to the selected fragment COM
     state._priorPlacedCenter = { x: sx / n, y: sy / n, z: sz / n };
+    // Deliberately NOT _recoveryLossFixed('priorCenter'). The loss record is
+    // permanent for the session; a placed centre is not. onModeChange(),
+    // clearPriorCloud() and resetPriorPosition() all null
+    // state._priorPlacedCenter unconditionally, so deleting the record here left
+    // nothing to refuse afterwards: lose the .xyz, switch to substructure
+    // inpainting, click an atom (this path), switch back to fragment growing,
+    // and Generate went out with neither a centre nor the file. A click in this
+    // mode never becomes prior_center_coords either — that is written only in
+    // the fragment-growing branch. _LOSS_BLOCKS.priorCenter asks per request
+    // instead, which lets a run with a live centre through without forgetting.
     _fetchAndRenderPriorCloudPreview();
 }
 
@@ -4097,6 +4719,7 @@ async function startGeneration() { // NOSONAR
                     const upData = await upResp.json();
                     payload.prior_center_filename = upData.filename;
                     state._uploadedPriorCenterFilename = upData.filename;
+                    _recoveryLossFixed('priorCenter');
                 }
             }
         }
@@ -4408,7 +5031,55 @@ function pollGeneration(jobId, progressFill, progressText, signal) {
         const poll = async () => { // NOSONAR
             try {
                 if (signal?.aborted) return;
-                const resp = await authFetch(`${API_BASE}/job/${jobId}`, { signal });
+                // skipJobRecovery: a progress poll must NOT be quietly
+                // re-addressed (the AL poller opts out for the same reason).
+                // authFetch()'s recovery would re-register the session and
+                // retry the poll against a brand new job — which answers
+                // status "restored", never "completed" — so the loop below
+                // would spin on a run that is not happening until the
+                // 30-minute timeout, with the progress bar promising results
+                // all the while. The 404 is handled here instead, where the
+                // run can be reported as lost.
+                const resp = await authFetch(`${API_BASE}/job/${jobId}`, {
+                    signal,
+                    skipJobRecovery: true,
+                });
+                if (resp.status === 404) {
+                    const detail = await resp.json().then(b => b?.detail).catch(() => null);
+                    if (detail === _JOB_GONE_DETAIL) {
+                        // The server has forgotten the job this run belonged
+                        // to, so the run itself is gone with it — there are no
+                        // results coming and no amount of retrying will find
+                        // them. Not counted as a transient poll failure (the
+                        // three backoff retries below would just repeat it).
+                        //
+                        // Recover the job anyway, so the rest of the page keeps
+                        // working, then reject: startGeneration()'s catch hides
+                        // the progress bar and shows the failure card, whose
+                        // Retry button re-runs against the recovered job id. It
+                        // does not touch state.generatedResults or re-render,
+                        // so the molecules already on screen stay there.
+                        clearInterval(_timerInterval);
+                        // _jobIdReplacing(), not _rematerializeJob(): another
+                        // request's 404 may have recovered this very job a
+                        // moment ago, and _rematerializeJob() answers null for a
+                        // job the page has already left. That null read as "the
+                        // session could not be registered again" and sent the
+                        // user off to save and reload a page that was in fact
+                        // perfectly fine.
+                        const recovered = await _jobIdReplacing(jobId);
+                        reject(new Error(
+                            recovered
+                                ? 'The server dropped this run before it finished, so its '
+                                  + 'results are lost. Your inputs and the ligands already '
+                                  + 'on screen are intact — press Retry to run it again.'
+                                : 'The server dropped this run before it finished, so its '
+                                  + 'results are lost, and the session could not be '
+                                  + 'registered again. Save your session and reload the page.'
+                        ));
+                        return;
+                    }
+                }
                 if (!resp.ok) throw new Error(`Server returned ${resp.status}`);
                 _pollFailures = 0;
                 const data = await resp.json();
@@ -5757,7 +6428,12 @@ function showToast(message, type = 'success') {
     // Cap active toasts at 5 — remove the oldest if at limit
     const existingToasts = document.querySelectorAll('.toast');
     if (existingToasts.length >= 5) {
-        const oldest = existingToasts[0];
+        // The oldest that is not sticky, and only an actually-sticky one as a
+        // last resort. A sticky toast is one the user has to read and act on
+        // (so far: what a job recovery could not rebuild); five routine
+        // successes must not be able to push it off the screen before they have.
+        const oldest = Array.from(existingToasts).find(el => !el.dataset.sticky)
+            || existingToasts[0];
         if (oldest._timer) clearTimeout(oldest._timer);
         oldest.remove();
     }
@@ -5778,6 +6454,37 @@ function showToast(message, type = 'success') {
     toast.dismiss = removeToast;
     const timer = setTimeout(removeToast, 3500);
     toast._timer = timer;
+    return toast;
+}
+
+/**
+ * A toast that stays until the user dismisses it.
+ *
+ * For a message that is a list of things to DO. The 3.5 s an ordinary toast
+ * lasts is enough to notice a success and far too short to read "the unsaved
+ * finetuned model was lost, so this session continues from the checkpoint it was
+ * registered with on the landing page. The ADMET model for "logP" was lost and
+ * has to be uploaded again." — and the user
+ * cannot get it back, because nothing on the page records it. They would be
+ * left with a page that had quietly changed under them and no idea why.
+ */
+function showStickyToast(message, type = 'error') {
+    const text = message + '  (click to dismiss)';
+    // One copy of any given sticky message. A recovery that keeps being refused
+    // -- the rate limit is the realistic way -- reports once per flight, and a
+    // straggler that 404s after a failed flight opens another; identical
+    // instructions stacked five deep are just the same instruction, and they
+    // push everything else off under the cap.
+    const already = Array.from(document.querySelectorAll('.toast'))
+        .find(el => el.dataset?.sticky && el.textContent === text);
+    if (already) return already;
+    const toast = showToast(text, type);
+    if (toast._timer) clearTimeout(toast._timer);
+    toast._timer = null;
+    toast.dataset.sticky = '1';
+    toast.style.cursor = 'pointer';
+    toast.title = 'Click to dismiss';
+    toast.addEventListener('click', () => toast.dismiss());
     return toast;
 }
 
@@ -6003,6 +6710,12 @@ function addAdmeEntry() {
     const entry = document.createElement('div');
     entry.className = 'adme-entry';
     entry.id = `adme-entry-${idx}`;
+    // The ✕ below also clears the ADMET loss record. index.html's first row
+    // carries the same call on its own inline ✕ — it was added for this, because
+    // without it removing that one row left `adme` in _jobRecoveredLosses and a
+    // second recovery re-announced a filter that was no longer on the page. The
+    // REFUSAL was right either way, since _LOSS_BLOCKS.adme re-reads the rows on
+    // every request; it was the report that lied.
     entry.innerHTML = `
         <div class="adme-entry-row">
             <input type="text" class="input-text adme-name" placeholder="Property name"
@@ -6011,7 +6724,8 @@ function addAdmeEntry() {
                 <span>Upload Model</span>
                 <input type="file" class="adme-model-file" accept=".pt,.pth,.pkl,.joblib,.ckpt,.onnx,.bin" hidden>
             </label>
-            <button type="button" class="btn btn-sm btn-outline" onclick="this.closest('.adme-entry').remove()"
+            <button type="button" class="btn btn-sm btn-outline"
+                onclick="this.closest('.adme-entry').remove(); _recoveryLossFixed('adme')"
                 title="Remove this filter">✕</button>
         </div>
         <div class="adme-entry-row">
@@ -6053,6 +6767,8 @@ function _wireAdmeFileInput(entry) {
             entry.dataset.modelFilename = data.filename || file.name;
             nameSpan.textContent = data.filename || file.name;
             nameSpan.title = data.model_url || '';
+            delete entry.dataset.modelLost;
+            _recoveryLossFixed('adme');
         } catch (err) {
             nameSpan.textContent = 'Upload failed';
             console.error('ADMET model upload failed:', err);
@@ -6067,7 +6783,16 @@ function _wireAdmeFileInput(entry) {
  */
 function buildAdmeFilterPayload() {
     const cb = document.getElementById('filter-adme');
-    if (!cb?.checked) return null;
+    if (!cb?.checked) {
+        // Switched off, so no ADMET model can reach the run. What lifts the
+        // REFUSAL is _LOSS_BLOCKS.adme, which sees no adme_filter in the body;
+        // this call does nothing at all while a marked row is still on the list,
+        // because unresolved() correctly says the model is still missing. It is
+        // here only to clear the record once the rows have gone too, and G11
+        // asserts exactly that division.
+        _recoveryLossFixed('adme');
+        return null;
+    }
 
     const entries = document.querySelectorAll('#adme-filter-entries .adme-entry');
     const filters = [];
@@ -6132,6 +6857,7 @@ async function onPriorCenterFileChange(input) {
         const data = await resp.json();
         // Store the uploaded filename for later use in generation payload
         state._uploadedPriorCenterFilename = data.filename;
+        _recoveryLossFixed('priorCenter');
         // Clear any previously placed center (file takes precedence)
         state._priorPlacedCenter = null;
         _updatePriorCoordsDisplay(null);
@@ -6291,7 +7017,13 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
         // state.priorCloud is saved into the next session file. Asked after
         // every await, the body download included: a large cloud takes long
         // enough on its own.
-        const staleJob = () => state.jobId !== jobId;
+        //
+        // _isCurrentJob(), not `===`: a job the server had forgotten and the
+        // page re-registered mid-request is the SAME session, so the reply
+        // still belongs on screen. One of the two guards of this shape in the
+        // file — _loadRefProperties() is the other — and both would otherwise
+        // have stayed broken for a new reason. See _isCurrentJob().
+        const staleJob = () => !_isCurrentJob(jobId);
         const resp = await authFetch(
             `${API_BASE}/prior-cloud-preview/${jobId}?${params.toString()}`,
             // A session restore awaits this one (directly and through
@@ -7252,7 +7984,25 @@ function _applySavedSettingsToDom(session) {
     });
 }
 
-function saveSession() {
+/**
+ * The session payload — the ONE place it is built.
+ *
+ * Two things send this object and they must agree about every field: saving a
+ * session to a file (saveSession) and re-registering a job the server has
+ * forgotten (_rematerializeJob). It was extracted here rather than copied for
+ * exactly that reason — two code paths that were each supposed to agree about
+ * session data and quietly drifted apart is the defect this file has produced
+ * most often, and a second object literal would have been the third instance.
+ *
+ * It is a pure read of `state` plus two live DOM reads (the seed input and
+ * _collectGenParams()), so a recovery sends the settings currently on screen,
+ * which is what the user would expect of a page that never noticed anything
+ * had gone wrong.
+ *
+ * `version: 1` is the contract POST /api/session/restore checks; it rejects
+ * anything else outright.
+ */
+function _buildSessionPayload() {
     const session = {
         version: 1,
         savedAt: new Date().toISOString(),
@@ -7280,8 +8030,10 @@ function saveSession() {
             atoms: state.ligandData.atoms,
             bonds: state.ligandData.bonds,
             refProperties: state.ligandData.ref_properties,
-            // The server parses this from the SDF's property tags on upload and
-            // does not return it when a session is restored, so carry it here.
+            // Carried because the server cannot recover it: it parses this from
+            // the uploaded SDF's property tags, and `sdfData` above is a mol
+            // block rebuilt from the parsed molecule, which no longer has them.
+            // POST /api/session/restore reads this key for exactly that reason.
             refAffinity: state.ligandData.ref_affinity || null,
         } : null,
         generation: {
@@ -7323,10 +8075,674 @@ function saveSession() {
         },
     };
 
-    const json = JSON.stringify(session);
+    return session;
+}
+
+/**
+ * The ligand list a saved session should put ON SCREEN.
+ *
+ * `generatedResults` first, the last round only as a fallback. This must be
+ * character-for-character the rule POST /api/session/restore applies when it
+ * rebuilds `job["results"]` (see the long comment there): the screen and the
+ * server index the same list, so the save checkboxes, the active-learning
+ * selection and compute-interactions' `ligand_idx` all name a different
+ * molecule the moment the two rules differ. If you change one, change both.
+ *
+ * restoreSession() used to assign `generatedResults` and then overwrite it with
+ * the last round, so a RANKED session restored from a file put the unranked
+ * round on screen. At HEAD the server did the same, so the two agreed — on the
+ * wrong list, silently dropping the saved ranking. The server alone preferring
+ * `generatedResults` made them disagree instead, which is worse: a round
+ * [A, B, C] ranked to [C, B] showed A, B, C while the server held C, B, so
+ * checkbox 0 meant A and index 0 meant C.
+ *
+ * A session file written before this change needs nothing special. For an
+ * unranked session the two keys hold the same ligands in the same order — the
+ * client has one array and saves it under both — so preferring `generatedResults`
+ * changes nothing. For a ranked one the file has always carried the ranked list
+ * and it is only now read, so the session restores the way it was saved.
+ */
+function _sessionCurrentResults(gen) {
+    const current = gen?.generatedResults;
+    if (Array.isArray(current) && current.length > 0) return current;
+    const rounds = gen?.allGeneratedResults;
+    const last = Array.isArray(rounds) && rounds.length > 0 ? rounds.at(-1) : null;
+    return last?.results || [];
+}
+
+/**
+ * Was Rank & select in effect when this session was saved?
+ *
+ * NOT the same test the server makes, and deliberately so — only the list
+ * SELECTION above has to match it exactly. The server asks whether any entry
+ * carries rank_select()'s `_original_idx`, to decide whether to hand back
+ * `results_full`; this asks that OR whether the list is shorter than the round,
+ * to decide whether a button belongs on screen. rank_select() tags every entry
+ * it keeps, so in practice the two agree; where they could not, the generous
+ * test is the safe one here, because an unnecessary Reset button costs nothing
+ * (Reset is idempotent and `results_full` is there to serve it) while a missing
+ * one leaves a ranked list with no way out.
+ *
+ * One known consequence: /reset-rank restores `results_full` without stripping
+ * the `_original_idx` tags, so a session saved AFTER a Reset still looks ranked
+ * here and gets the button. Pressing it answers 400 "No rank selection to
+ * reset." — untidy, not harmful, and not worth special-casing on the client
+ * when the tags are the server's to clear.
+ */
+function _sessionIsRanked(gen) {
+    const current = _sessionCurrentResults(gen);
+    const rounds = gen?.allGeneratedResults;
+    const last = Array.isArray(rounds) && rounds.length > 0 ? rounds.at(-1) : null;
+    const round = last?.results || [];
+    if (current === round || round.length === 0) return false;
+    return current.length !== round.length
+        || current.some(r => r?._original_idx != null);
+}
+
+function saveSession() {
+    const json = JSON.stringify(_buildSessionPayload());
     const ts = new Date().toISOString().replaceAll(/[:.]/g, '-').slice(0, 19);
     _downloadTextFile(json, `priism-session-${ts}.json`, 'application/json');
     showToast('Session saved', 'success');
+}
+
+/* ==========================================================================
+   Re-registering a job the server has forgotten
+   --------------------------------------------------------------------------
+   Driven by the one 404 that means "I no longer have that job". authFetch()
+   is where that is detected for every ordinary request — see the long comment
+   at the top of this file — and the two progress pollers call in here
+   directly, because they opt out of the automatic retry and have a lost run
+   to report as well as a job to recover.
+   ========================================================================== */
+
+// The in-flight recovery — `{ job, promise }` — shared by every request whose
+// 404 overlaps it. The results panel fires several per-job requests at once, so
+// concurrent 404s are the normal case and not an edge case: without this they
+// would each POST /api/session/restore, create a job apiece, and leave
+// state.jobId pointing at whichever happened to answer last while every other
+// request had been re-addressed to a different one.
+//
+// `job` is recorded alongside the promise so a caller can only JOIN a flight
+// that is recovering the job it was itself addressed to. Sharing the result
+// across two different job ids would re-address a request to a job that never
+// replaced its own — a narrow window (state.jobId would have to change between
+// two requests whose 404s overlap) and a cheap thing to rule out.
+//
+// Cleared when it settles, so a LATER failure can start a fresh recovery; the
+// _jobRecoveredFrom / _jobRecoveredTo memo at the top of this file covers the
+// gap between "cleared" and "a straggler's 404 finally arrives".
+let _rematerializeInFlight = null;
+
+/**
+ * Give the server back the job it forgot, and report the new job id.
+ *
+ * Silent when, and only when, the rebuild is FAITHFUL.
+ *
+ * restoreSession() takes the screen over — it resets the app, re-renders every
+ * panel, transitions off the landing page, re-applies the saved mode and bumps
+ * _sessionEpoch at its point of no return — because the user asked for a
+ * DIFFERENT session and that is what they are owed. This function is the
+ * opposite case: the session on screen is already the one being re-registered,
+ * so when everything comes back there is nothing to render differently, no
+ * mode to re-apply, no transition to make and nothing to tell the user. The
+ * only difference between such a page and one whose job was never forgotten is
+ * the job id inside its request URLs, which nothing on screen displays.
+ *
+ * Not everything always comes back, though, and "invisible" was the wrong goal
+ * for those cases. An unsaved LoRA finetune, an uploaded prior-centre file and
+ * an uploaded ADMET model all die with the job directory, and the server will
+ * happily carry on without them: the next run silently uses the base
+ * checkpoint, the default prior centre and no ADMET filter, and reports
+ * success. Each of those used to end in a visible 404, which at least stopped
+ * the user. So _repairRecoveredJob() puts back what it can, corrects the
+ * screen wherever it is still claiming something that is gone, and
+ * _reportRecoveryLosses() says so in one plain message. authFetch() then
+ * declines to retry the requests whose result would have depended on the
+ * missing piece.
+ *
+ * It never rejects. Every failure path returns null, because its callers are
+ * `await`ed from inside authFetch() with nothing above them to catch a throw:
+ * a server that is down rather than merely forgetful must not turn into an
+ * unhandled rejection.
+ *
+ * @param {string|null} goneJobId  the job id the 404 was addressed to
+ * @returns {Promise<string|null>} the new job id, or null if nothing changed
+ */
+/**
+ * The job id that has replaced `goneJobId`, recovering it if nobody has yet.
+ *
+ * The memo branch is a straggler: another request already recovered from
+ * exactly this job id and the page is still on the job that replaced it. The
+ * `state.jobId` test is what keeps the memo from outliving its session — after
+ * a reset, an upload or a restore the page is on a job this memo knows nothing
+ * about, so it falls through and recovers properly.
+ *
+ * Both progress pollers go through this and not straight to _rematerializeJob(),
+ * which answers null for a job the page has already left. A poller reaching
+ * that null cannot tell "someone else recovered this a moment ago" from "the
+ * session could not be registered again" — and told the user the second when
+ * the first was true, which sends them off to save and reload for nothing.
+ */
+async function _jobIdReplacing(goneJobId) {
+    if (!goneJobId) return null;
+    if (goneJobId === _jobRecoveredFrom && state.jobId === _jobRecoveredTo) {
+        return _jobRecoveredTo;
+    }
+    return _rematerializeJob(goneJobId);
+}
+
+function _rematerializeJob(goneJobId) {
+    if (!goneJobId) return Promise.resolve(null);
+    if (_rematerializeInFlight) {
+        return _rematerializeInFlight.job === goneJobId
+            ? _rematerializeInFlight.promise
+            : Promise.resolve(null);
+    }
+    const promise = _doRematerializeJob(goneJobId)
+        .finally(() => { _rematerializeInFlight = null; });
+    _rematerializeInFlight = { job: goneJobId, promise };
+    return promise;
+}
+
+async function _doRematerializeJob(goneJobId) {
+    if (state.jobId !== goneJobId) {
+        // The page has already left the job that 404'd — an upload or a restore
+        // handed it a new one while that request was in flight. There is
+        // nothing to recover: the request belonged to a session the page is no
+        // longer in.
+        console.warn('Job recovery skipped: the page has already moved to another job.');
+        return null;
+    }
+    if (_restoreInFlight) {
+        // Never during a restore. A restore owns state.jobId and the screen
+        // for its whole duration, is not interruptible, and locks the UI
+        // precisely so that nothing writes a job id from under it. A recovery
+        // here would produce the half-applied state that lock exists for.
+        console.warn('Job recovery skipped: a session restore is in flight.');
+        return null;
+    }
+
+    // Which session this recovery belongs to, taken BEFORE the request and
+    // checked again once it answers — the identity uploadProtein() and
+    // uploadLigand() already use for the same reason. Two halves, because one
+    // does not cover the other:
+    //  - the epoch catches a restore that reaches its point of no return while
+    //    this POST is in flight. _restoreInFlight above cannot: it is lowered
+    //    in _handleSessionFileSelect()'s `finally`, so a POST that outlives the
+    //    restore would find the flag down and write its job id over the
+    //    restored one — the restore's is the newer and the screen is already
+    //    its.
+    //  - state.jobId catches everything that replaces the job WITHOUT bumping
+    //    the epoch, which is every upload: uploadProtein(), /upload/molecule
+    //    and _selectConformer() each assign state.jobId directly and none of
+    //    them touches the epoch. An upload that lands first has given the page
+    //    a job holding the user's NEW file; this recovery would put the old one
+    //    back. `goneJobId` is the value to compare against — it was equal to
+    //    state.jobId at the top of this function, which is checked above.
+    const epoch = _sessionEpoch;
+
+    let body;
+    try {
+        body = JSON.stringify(_buildSessionPayload());
+    } catch (e) {
+        console.warn('Job recovery skipped: could not build a session payload.', e);
+        return null;
+    }
+
+    let data;
+    let status = null;
+    try {
+        const resp = await authFetch(`${API_BASE}/api/session/restore`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body,
+            // Bounded like the restore path's own requests: an unbounded wait
+            // here would hold the single-flight promise open and park every
+            // other 404'd request behind it for ever.
+            signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS),
+            // The recovery must not be able to recover from itself. This POST
+            // can legitimately fail with a 413 (a session over the server's
+            // 50 MB cap) or a 404 (the route missing on an older server), and
+            // either answer re-entering this function is the infinite loop.
+            skipJobRecovery: true,
+        });
+        status = resp.status;
+        if (!resp.ok) {
+            _reportFailedRecovery(resp.status,
+                await _errorDetail(resp, 'the server would not re-register it'));
+            return null;
+        }
+        data = await resp.json();
+    } catch (e) {
+        // Server down, or the 30 s timeout fired. Swallowed on purpose — see
+        // the "never rejects" note above.
+        _reportFailedRecovery(null, e?.message || String(e));
+        return null;
+    }
+
+    const newJobId = data?.job_id;
+    if (!newJobId) {
+        _reportFailedRecovery(status, 'it answered without a job id');
+        return null;
+    }
+    // Two of the three fields /api/session/restore answers with are used:
+    // `job_id` here, and `al_valid` in _repairRecoveredJob() below. `status` is
+    // always the literal "restored" and says nothing.
+    //
+    // ref_affinity is deliberately not among them. It USED to be described here
+    // as something the server re-derives from the SDF it has just written, which
+    // was wrong twice over: that crawl returned None every time (sdfData is a
+    // mol block, and the SD tags the affinity was read from on upload are not in
+    // one), and the server has no other source for it. The payload carries the
+    // page's own copy as `ligand.refAffinity` and the endpoint now stores that,
+    // so the value on screen and the value the server answers
+    // /affinity-distribution with are the same one — and it is the one already
+    // in state.ligandData here, so there is nothing to read back.
+    if (epoch !== _sessionEpoch || state.jobId !== goneJobId) {
+        console.warn('Job recovery discarded: a newer session owns the page now.');
+        return null;
+    }
+    state.jobId = newJobId;
+    // state.proteinData.job_id / state.ligandData.job_id are deliberately NOT
+    // updated: they are written on upload and never read back anywhere in this
+    // file. Touching them would imply they mean something.
+    // Set BEFORE the repair below, not after, so that _isCurrentJob() starts
+    // telling the truth the instant state.jobId moves. A prior-cloud or
+    // reference-properties reply landing during the repair would otherwise read
+    // as stale and be dropped — and _loadRefProperties() dropping one wedges
+    // the Properties tab, which is precisely the defect m1 was about.
+    // What the PREVIOUS recovery of this same session never resolved, captured
+    // before the memo below overwrites it.
+    //
+    // A second idle expiry rebuilds from the same payload, and the first repair
+    // has already cleared the things it could not restore — the prior-centre
+    // filename is null, the ADMET rows have no modelUrl — so the second repair
+    // finds nothing to put back, reports no loss, and used to overwrite the set
+    // with an empty one. The ADMET case was the bad one: the row still carried
+    // its modelLost marker, the kind was gone, the payload went out with
+    // model_file: null, and mol_filter.py skipped the criterion with a warning.
+    // A run that silently did not filter — which is the whole thing this is for.
+    //
+    // Only for the same session: a memo pointing at another job describes losses
+    // that are not ours to carry.
+    const carriedLosses = goneJobId === _jobRecoveredTo
+        ? new Map([..._jobRecoveredLosses].map(([k, msgs]) => [k, new Set(msgs)]))
+        : new Map();
+    _jobRecoveredFrom = goneJobId;
+    _jobRecoveredTo = newJobId;
+    // EVERY kind until the repair has actually finished. A straggler's 404 can
+    // arrive inside that window and take the memo shortcut in authFetch(), which
+    // does not wait for this function; with the previous recovery's empty set
+    // still here it would retry a /generate before the re-uploaded files were
+    // back. authFetch() now awaits _repairInFlight before acting on this, so the
+    // cost is a wait rather than a refusal in every case it can reach — but the
+    // default has to be the safe one for any path that reads it without waiting.
+    _jobRecoveredLosses = new Map(
+        Object.keys(_LOSS_BLOCKS).map(
+            k => [k, new Set(['the session was still being rebuilt.'])],
+        ),
+    );
+    console.info(`Job ${goneJobId} had expired on the server; re-registered as ${newJobId}.`);
+
+    // Put back what can be put back, correct the screen where it is still
+    // claiming something that is gone, and tell the user once. Awaited BEFORE
+    // this returns, so the retry authFetch() is about to make — a /generate in
+    // particular — sees the re-uploaded files and the real loss set.
+    //
+    // Published on _repairInFlight for the length of it, so that a run-starting
+    // request issued DURING the repair waits instead of racing it (authFetch()
+    // explains what that race cost). Wrapped so the promise always resolves and
+    // always clears the barrier: a throw in here must not leave every later
+    // Generate waiting on a promise that never settles.
+    let losses = [];
+    const repair = (async () => {
+        try {
+            losses = await _repairRecoveredJob(goneJobId, newJobId, data);
+        } catch (e) {
+            console.error('Job repair failed outright:', e);
+            // Unknown cause, so assume the worst: every kind is lost.
+            losses = Object.keys(_LOSS_BLOCKS).map(kind => ({
+                kind,
+                message: 'part of the session could not be rebuilt on the server.',
+            }));
+        }
+    })();
+    _repairInFlight = repair;
+    try {
+        await repair;
+    } finally {
+        _repairInFlight = null;
+    }
+    // Carried and fresh UNIONED per kind, never one replacing the other. Two
+    // ADMET models lost in the same recovery are two sentences under `adme`, and
+    // a carried sentence for a model that is still missing survives a fresh
+    // report about a different one.
+    _jobRecoveredLosses = new Map(carriedLosses);
+    for (const { kind, message } of losses) {
+        if (!_jobRecoveredLosses.has(kind)) _jobRecoveredLosses.set(kind, new Set());
+        _jobRecoveredLosses.get(kind).add(message);
+    }
+    // Reported together, and not only the new ones: a carried-over loss is still
+    // true, and the toast that announced it the first time may well have been
+    // dismissed. showStickyToast() drops an exact duplicate, so saying it again
+    // costs nothing when it is still on screen.
+    _reportRecoveryLosses(_outstandingLossReport());
+    return newJobId;
+}
+
+/**
+ * Rebuild the parts of a recovered job that POST /api/session/restore cannot,
+ * and name whatever is left over.
+ *
+ * The session payload carries the protein, the ligand and every generated
+ * round, so those come back exactly. Three things do not travel in it and died
+ * with the job's upload directory; each is dealt with here, and each that
+ * cannot be is returned as a sentence for the user.
+ *
+ * @returns {Promise<{kind: string, message: string}[]>} one entry per thing that
+ *   is gone: `kind` is a _LOSS_BLOCKS key, so that only the runs it really
+ *   affects are refused, and `message` is a plain sentence for the user.
+ */
+async function _repairRecoveredJob(goneJobId, newJobId, data) {
+    const losses = [];
+
+    // ── 1. An unsaved LoRA finetune ──
+    // _buildSessionPayload sends activeLearning.ckptPath only for a finetune
+    // the user has SAVED; an unsaved one lives at finetuned_last.ckpt inside
+    // the job directory, so it is already deleted and the payload sends null.
+    // The server answers al_valid: false and the recovered job's
+    // finetuned_ckpt_path is None — the next round would come from the base
+    // checkpoint while the model card still read "LoRA-finetuned (Round N)",
+    // and the next AL round would restart from base with the chain broken.
+    //
+    // Checked against state._alFinetuned, not against al_valid alone: a page
+    // that never finetuned also gets al_valid: false, and has lost nothing.
+    // `=== false`, so a server too old to send the field at all says nothing
+    // rather than clearing a finetune that may well still be there.
+    if (state._alFinetuned && data?.al_valid === false) {
+        state._alFinetuned = false;
+        state._alCkptPath = null;
+        state._alCheckpointSaved = false;
+        // The round counter as well. The finetuning CHAIN is what broke, not
+        // just the latest link: the next round starts from the registered
+        // checkpoint,
+        // so it is round 1 again. Left at 2, _pollActiveLearning()'s
+        // `state._alRound = (state._alRound || 0) + 1` made the next card read
+        // "LoRA-finetuned (Round 3)" for a model that had been finetuned once.
+        // This is the same four-plus-one reset confirmLoadCheckpoint() does when
+        // the user switches model by hand, and for the same reason.
+        state._alRound = 0;
+        // _selectedCkptPath too: _updateModelCard() falls back to it once
+        // _alFinetuned is down, and it still points at the dead
+        // finetuned_last.ckpt, and _initialCkptPath is what the payload sent as
+        // workflow.ckptPath and therefore what the recovered job will actually
+        // run, so the card and the server agree again.
+        _selectedCkptPath = _initialCkptPath;
+        // The one writer of the card, as it is everywhere else. This is the
+        // part the user keeps: the card stops claiming a model that is gone.
+        _updateModelCard();
+        losses.push({
+            kind: 'finetune',
+            message: 'the unsaved finetuned model was lost, so this session '
+                + 'continues from the checkpoint it was registered with on the '
+                + 'landing page — if you swapped checkpoints after that, the swap '
+                + 'is undone too. The model card now shows what will be used.',
+        });
+    }
+
+    // ── 2. The conformer list (LBDD from SMILES) ──
+    // Computed server-side by /generate-conformers and held only in the job;
+    // the session payload has no `conformers`. The new job has none, so
+    // /select-conformer answers 400 "No conformers generated for this job".
+    // Drop the id rather than leave the grid looking live — _selectConformer()
+    // reads it and says so plainly.
+    //
+    // ONLY the job that has this moment expired. Widening it to "any id that is
+    // not the new job's" was a mistake: _conformerJobId is never cleared after
+    // an upload or after a conformer is picked, so a stale id is the ordinary
+    // state of any session that ever used the SMILES path, and reporting it made
+    // every such recovery look lossy. _selectConformer()'s own guard already
+    // refuses a stale grid with a message of its own, so nothing is silently
+    // wrong in that case — there is simply nothing to announce.
+    if (state._conformerJobId === goneJobId) {
+        state._conformerJobId = null;
+        losses.push({
+            kind: 'conformers',
+            message: 'the conformer list was lost, so picking a different conformer '
+                + 'needs them generated again from the SMILES.',
+        });
+    }
+
+    // ── 3 and 4. Uploaded files, which the client still holds ──
+    const priorLoss = await _reuploadPriorCenterFile(newJobId);
+    if (priorLoss) losses.push(priorLoss);
+    losses.push(...await _reuploadAdmeModels(newJobId));
+
+    return losses;
+}
+
+/**
+ * Re-upload the fragment-growing prior-centre file into the recovered job.
+ *
+ * The client DOES still hold the bytes: `#prior-center-file` is a live
+ * `<input type="file">` and nothing clears its `files` list after the upload,
+ * so the same File object can simply be sent again. That is the faithful
+ * outcome and the common one.
+ *
+ * Without it the failure is silent in the worst way: the filename rides along
+ * on the retried /generate body, _resolve_prior_center() finds no such file in
+ * the new job directory and returns (None, None) with no error at all, and
+ * fragment growing quietly uses the default centre.
+ *
+ * Hand-placed coordinates are not affected — state._priorPlacedCenter travels
+ * in the request body as numbers and takes priority over the file anyway.
+ *
+ * @returns {Promise<{kind: string, message: string}|null>} null when there was
+ *   nothing to do or it was put back.
+ */
+async function _reuploadPriorCenterFile(newJobId) {
+    if (!state._uploadedPriorCenterFilename) return null;
+    const input = document.getElementById('prior-center-file');
+    const file = input?.files?.[0];
+    if (file) {
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+            const resp = await authFetch(`${API_BASE}/upload_prior_center/${newJobId}`, {
+                method: 'POST',
+                body: formData,
+                // Its own failure must not start another recovery.
+                skipJobRecovery: true,
+                // Bounded, like the restore POST itself. Without it a server
+                // that accepts the connection and then stalls leaves this
+                // await pending for ever, and with it the repair, the
+                // _repairInFlight barrier every later run-starting request now
+                // waits on, and the loss report the user needs in order to act.
+                // Same 30 s the restore POST uses, which already carries bodies
+                // this size.
+                signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS),
+            });
+            if (resp.ok) {
+                const up = await resp.json();
+                // Same name in, same name out, so the filename already in the
+                // retried /generate body still resolves. Re-read it anyway
+                // rather than assume. The preview cloud in the reply is
+                // ignored: the one on screen is the same cloud, and redrawing
+                // it is exactly the kind of visible churn this path avoids.
+                state._uploadedPriorCenterFilename = up.filename
+                    || state._uploadedPriorCenterFilename;
+                return null;
+            }
+        } catch (e) {
+            console.warn('Prior-centre re-upload failed:', e?.message || e);
+        }
+    }
+    // Could not put it back. Clear the name so the server is never handed a
+    // filename it cannot honour, and blank the label that is still showing it.
+    state._uploadedPriorCenterFilename = null;
+    const nameSpan = document.getElementById('prior-center-filename');
+    if (nameSpan) nameSpan.textContent = '';
+    // The input's own value too, and this is not tidying. The file is still
+    // selected in it, so whether re-picking that same file fires `change` — the
+    // only thing that would upload it again — is up to the browser; clearing
+    // the value makes the next pick a genuine change in every browser, and
+    // stops the input from claiming a file the server does not have.
+    if (input) input.value = '';
+    return {
+        kind: 'priorCenter',
+        message: 'the uploaded prior-centre file was lost and has to be chosen again.',
+    };
+}
+
+/**
+ * Re-upload every ADMET model into the recovered job.
+ *
+ * Same shape as the prior centre, and the bytes are likewise still here:
+ * each `.adme-entry` keeps its own live `.adme-model-file` input. What makes
+ * this one worth repairing rather than merely reporting is where the reference
+ * lives — `entry.dataset.modelUrl` is a /files/{job_id}/... URL built at upload
+ * time, so it points into the deleted directory.
+ *
+ * What follows from that is worse than it sounds, and worth being exact about:
+ * worker.py's failed download only logs a warning and leaves `model_file` as
+ * the bare filename it came in as (it rewrites it to an absolute path only on
+ * success), so ADMEFilter._load_model() then raises
+ * `FileNotFoundError: ADME model not found: <bare filename>`. The run does NOT
+ * proceed without the filter — it dies, with an error about a file the user
+ * never named, from a filter they did not touch. (worker.py is not ours to
+ * change; this is the client side of it.)
+ *
+ * A successful re-upload returns a URL under the new job id, and
+ * _bodyWithJobId() rewrites the copy already serialised into the retried
+ * /generate body to match.
+ */
+async function _reuploadAdmeModels(newJobId) {
+    const losses = [];
+    const entries = document.querySelectorAll('#adme-filter-entries .adme-entry');
+    for (const entry of entries) {
+        if (!entry.dataset.modelUrl) continue;      // no model on this filter
+        const file = entry.querySelector('.adme-model-file')?.files?.[0];
+        let ok = false;
+        if (file) {
+            try {
+                const formData = new FormData();
+                formData.append('file', file);
+                const resp = await authFetch(`${API_BASE}/upload/adme-model/${newJobId}`, {
+                    method: 'POST',
+                    body: formData,
+                    skipJobRecovery: true,
+                    // Bounded for the reason the prior-centre upload above
+                    // spells out, and it matters more here: this loop is
+                    // sequential, so one stalled model would hold up every
+                    // model after it as well.
+                    signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS),
+                });
+                if (resp.ok) {
+                    const up = await resp.json();
+                    entry.dataset.modelUrl = up.model_url || '';
+                    entry.dataset.modelFilename = up.filename || entry.dataset.modelFilename;
+                    ok = !!entry.dataset.modelUrl;
+                }
+            } catch (e) {
+                console.warn('ADMET model re-upload failed:', e?.message || e);
+            }
+        }
+        if (!ok) {
+            // The name the user typed into this row. Quoting a placeholder read
+            // badly when there is none — `the ADMET model for "a property"` — and
+            // an unnamed row cannot reach a run anyway, because
+            // buildAdmeFilterPayload() skips a filter with no name (and so does
+            // _lostAdmeNames(), so this loss will never refuse one). It is still
+            // worth reporting, so it has to be a sentence.
+            const name = entry.querySelector('.adme-name')?.value?.trim();
+            // Clear both, so buildAdmeFilterPayload() stops sending a reference
+            // to a file that is gone, and the row stops naming it. The filter
+            // itself stays on the list with no model, which is the same shape a
+            // filter has before a model is ever picked.
+            delete entry.dataset.modelUrl;
+            delete entry.dataset.modelFilename;
+            // Marked, so _recoveryLossFixed('adme') can tell one re-uploaded
+            // model from all of them.
+            entry.dataset.modelLost = '1';
+            // And the input, so that re-picking the same model file is a real
+            // change event in every browser — see the prior-centre path.
+            const fileInput = entry.querySelector('.adme-model-file');
+            if (fileInput) fileInput.value = '';
+            const nameSpan = entry.querySelector('.adme-model-name');
+            if (nameSpan) {
+                nameSpan.textContent = 'No model selected';
+                nameSpan.title = '';
+            }
+            losses.push({
+                kind: 'adme',
+                message: name
+                    ? `the ADMET model for "${name}" was lost and has to be uploaded again.`
+                    : 'the ADMET model on the unnamed filter row was lost and has to '
+                      + 'be uploaded again.',
+            });
+        }
+    }
+    return losses;
+}
+
+/**
+ * Say that a recovery FAILED, and say which kind of failure it was.
+ *
+ * Returning null in silence was defensible while the only way to get here was a
+ * server that had gone away — the caller's own 404 was then the honest answer
+ * and the user had bigger problems. POST /api/session/restore is now rate
+ * limited (ten a minute, like every other job-creating endpoint), and that
+ * limit is reachable in ordinary use, because app.js POSTs it by itself on any
+ * "Job not found". A user who hit it got a bare 404 and an empty console.
+ *
+ * 429 is worth its own sentence because it is the one case that fixes itself:
+ * waiting is the whole remedy, and telling someone to save and reload instead
+ * would throw away a session that was never in danger.
+ *
+ * Does NOT touch _jobRecoveredFrom/_jobRecoveredTo or _jobRecoveredLosses.
+ * Nothing was recovered, so there is no memo to set and nothing was lost — the
+ * page is still on the job it was on, and the caller returns null, which every
+ * caller already handles. The no-throw contract is unchanged: this only warns
+ * and shows a toast.
+ */
+function _reportFailedRecovery(status, detail) {
+    console.warn(`Job recovery failed (HTTP ${status ?? 'no response'}):`, detail);
+    const message = status === 429
+        ? 'The server is refusing to register this session again just now (too many '
+          + 'requests in the last minute). Nothing has been lost — wait a moment and '
+          + 'try again.'
+        : 'This session had expired on the server and could not be registered again '
+          + `(${detail}). Save your session and reload the page.`;
+    showStickyToast(message, 'error');
+}
+
+/**
+ * Say, once and plainly, what a recovery could not rebuild.
+ *
+ * One message however many things were lost, because they all have the same
+ * cause and the user only needs to act on the list. The lasting record is the
+ * screen itself — _repairRecoveredJob() has already corrected the model card
+ * and blanked the filenames that were claiming files the server no longer has
+ * — and this is the explanation for why it changed under them.
+ *
+ * Nothing is said when the list is empty. That is the whole point: a faithful
+ * recovery is not news.
+ *
+ * Sticky, not a 3.5 s toast: every sentence in this list is an instruction to
+ * do something, and this message is the only place the reason is written down.
+ */
+function _reportRecoveryLosses(losses) {
+    if (losses.length === 0) return;
+    console.warn('Job recovery was not faithful:', losses);
+    const { count, list } = _formatLosses(losses);
+    showStickyToast(
+        'The server had dropped this session after an hour idle and it has been '
+        + 'registered again, but '
+        + (count > 1 ? `${count} things could not be rebuilt: ` : '')
+        + list,
+        'error',
+    );
 }
 
 function _restoreProteinUI(protein, jobId) {
@@ -7494,6 +8910,14 @@ async function restoreSession(session, fromLanding, progress = {}) {
     _selectedWorkflow = session.workflow.type;
     state.workflowType = session.workflow.type;
     _sessionEpoch++;
+    // A different session is on screen now, so an earlier recovery's losses are
+    // about a job nobody is looking at. _recoveryBlocks() would already ignore
+    // them (state.jobId no longer matches _jobRecoveredTo), but leaving them in
+    // place means the state says something untrue, and the next reader of it may
+    // not make the same check.
+    _jobRecoveredFrom = null;
+    _jobRecoveredTo = null;
+    _jobRecoveredLosses = new Map();
     await _registerRestoredCheckpoint();
 
     // ── Transition to main app if from landing ──
@@ -7544,12 +8968,15 @@ async function restoreSession(session, fromLanding, progress = {}) {
         iteration: round.iteration,
         results: round.results,
     }));
-    state.generatedResults = session.generation?.generatedResults || [];
-    // Sync generatedResults Set conversion if it belongs to last round
+    state.generatedResults = _sessionCurrentResults(session.generation);
     if (state.allGeneratedResults.length > 0) {
         const lastRound = state.allGeneratedResults.at(-1);
-        state.generatedResults = lastRound.results;
         state.iterationIdx = lastRound.iteration + 1;
+        // Ranking in effect, so Reset has to be reachable: the rebuilt job
+        // carries `results_full` for exactly this, and without the button the
+        // list came back ranked with no way out of it.
+        document.getElementById('rank-reset-btn')
+            ?.classList.toggle('hidden', !_sessionIsRanked(session.generation));
     }
 
     // Settings
@@ -8411,12 +9838,49 @@ async function startActiveLearning() {
 async function _pollActiveLearning() { // NOSONAR
     const timeout = 3600000; // 1 hour
     const start = Date.now();
+    // The job the finetune was started on, captured ONCE. Re-reading
+    // state.jobId every tick meant that the moment anything else moved it --
+    // another request recovering this job being the way that happens now -- this
+    // loop silently began polling a different job. The recovered one answers 200
+    // with status "restored", which is none of the terminal statuses below, so
+    // it sat here for the full hour above with both phase bars at 0% and Cancel
+    // disabled, claiming a finetune the server had no record of. Pinned, the
+    // next tick 404s on a job id that is gone and takes the branch below, which
+    // is the truth: that run is lost.
+    const pollJobId = state.jobId;
 
     while (Date.now() - start < timeout) {
         await new Promise(r => setTimeout(r, 2000));
 
         try {
-            const resp = await authFetch(`${API_BASE}/al-status/${state.jobId}`);
+            // skipJobRecovery, for the same reason pollGeneration() opts out:
+            // a recovered job answers status "restored", never "completed", so
+            // letting authFetch() quietly re-address this poll would leave both
+            // phase bars sitting at 0% for the full hour below, claiming a
+            // finetune was under way that the server has no record of. It takes
+            // the pinned id above to make that hold: opting out stops THIS call
+            // from being re-addressed, it cannot stop the id from moving between
+            // ticks.
+            const resp = await authFetch(`${API_BASE}/al-status/${pollJobId}`, {
+                skipJobRecovery: true,
+            });
+            if (resp.status === 404) {
+                const detail = await resp.json().then(b => b?.detail).catch(() => null);
+                if (detail === _JOB_GONE_DETAIL) {
+                    // The job this finetune belonged to is gone, so the run is
+                    // too. Recover the job so the rest of the page keeps
+                    // working (the throw below lands in this loop's own catch,
+                    // which puts the message in the AL error panel and returns
+                    // — no spinner left behind), but do not pretend the
+                    // checkpoint it was producing exists.
+                    await _jobIdReplacing(pollJobId);
+                    throw new Error(
+                        'The server dropped this job before the finetune finished, so '
+                        + 'the run and its checkpoint are lost. Your ligands and '
+                        + 'selection are intact — start the round again when ready.'
+                    );
+                }
+            }
             if (!resp.ok) continue;
             const data = await resp.json();
 
@@ -8452,6 +9916,9 @@ async function _pollActiveLearning() { // NOSONAR
                 state._alRound = (state._alRound || 0) + 1;
                 _selectedCkptPath = data.finetuned_ckpt_path;
                 _updateModelCard();
+                // There is a finetuned checkpoint again, so an earlier
+                // recovery's complaint about having lost one no longer applies.
+                _recoveryLossFixed('finetune');
 
                 document.getElementById('al-progress-training').style.display = 'none';
                 document.getElementById('al-progress-done').style.display = 'block';
@@ -8672,6 +10139,9 @@ async function confirmLoadCheckpoint(ckptPath) {
         state._alCheckpointSaved = false;
         state._alRound = 0;
         _updateModelCard();
+        // The user has chosen the model by hand, so whatever a recovery lost
+        // about the previous one is settled: this is the model that will run.
+        _recoveryLossFixed('finetune');
         document.getElementById('model-load-expand')?.classList.add('hidden');
         showToast(`Model switched to "${data.name}"`, 'success');
     } catch (e) {
@@ -9421,6 +10891,11 @@ function _commitPriorPlacement() {
 
     const center = state.priorCloud.center;
     state._priorPlacedCenter = { ...center };
+    // No _recoveryLossFixed('priorCenter') here either, for the reason given in
+    // _updateSubstructurePriorCloud(): this centre can be cleared again, and
+    // ↺ Reset clearing it means "fall back to the file or the default" — with
+    // the file gone that is the default, silently, which is exactly what the
+    // refusal exists to stop.
     _updatePriorCoordsDisplay(center);
 
     const resetBtn = document.getElementById('reset-prior-pos-btn');
@@ -10497,7 +11972,15 @@ async function _loadRefProperties() {
 
     _refLoad?.abort.abort();
     const load = _refLoad = { ligand, jobId, abort: new AbortController(), error: null };
-    const isCurrent = () => _refLoad === load && state.ligandData === ligand && state.jobId === jobId;
+    // _isCurrentJob(), not `state.jobId === jobId`: a job the server had
+    // forgotten and the page re-registered mid-request is the SAME session, so
+    // the reply still describes the ligand on screen. With the bare comparison
+    // this discarded a perfectly good 200 and left the Properties tab reading
+    // "Loading properties…" with no request outstanding and no error — the
+    // panel never recovered, because `_refLoad` keeps this load as the current
+    // one and the early return above then refuses to start another.
+    const isCurrent = () => _refLoad === load && state.ligandData === ligand
+        && _isCurrentJob(jobId);
     _refreshRefProperties();
     try {
         const resp = await authFetch(`${API_BASE}/ligand-properties/${jobId}/-1`, { signal: load.abort.signal });
