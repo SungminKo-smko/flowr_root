@@ -9,6 +9,25 @@ async function authFetch(url, options = {}) {
     return fetch(url, options);
 }
 
+/**
+ * A readable message from a failed response.
+ *
+ * FastAPI answers a validation error with `detail` as an ARRAY of objects, so
+ * `errBody.detail` straight into `new Error()` rendered the toast as
+ * "[object Object]". Strings pass through; anything else is summarised.
+ */
+async function _errorDetail(resp, fallback = 'Request failed') {
+    const body = await resp.json().catch(() => null);
+    const detail = body?.detail;
+    if (typeof detail === 'string' && detail) return detail;
+    if (Array.isArray(detail) && detail.length > 0) {
+        const first = detail[0];
+        const where = Array.isArray(first?.loc) ? ` (${first.loc.join('.')})` : '';
+        return `${first?.msg || 'invalid request'}${where}`;
+    }
+    return `${fallback} (HTTP ${resp.status})`;
+}
+
 /* ==========================================================================
    PRIISM palette — the single source for every colour and font used from JS
    --------------------------------------------------------------------------
@@ -368,6 +387,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Warn before navigating away (back button, swipe, refresh, tab/window close) when data is loaded
     window.addEventListener('beforeunload', (e) => {
+        if (_suppressUnloadWarning) return;
         if (state.proteinData || state.ligandData || (state.generatedResults && state.generatedResults.length > 0)) {
             e.preventDefault();
         }
@@ -421,8 +441,15 @@ function initMainApp() {
     _updateSidebarVisibility();
 
     // ── Main-app session file input ──
+    // Bound once: initMainApp() runs again on every landing → app transition,
+    // so without the flag the input would collect one more `change` listener
+    // per transition. They would not each start a restore — the first one
+    // clears `.value` synchronously, which empties `.files`, so every later
+    // listener sees nothing to do — but they accumulate for the page's life and
+    // the no-op only holds while that one line stays where it is.
     const mainSessionFile = document.getElementById('main-session-file');
-    if (mainSessionFile) {
+    if (mainSessionFile && !mainSessionFile.dataset.changeBound) {
+        mainSessionFile.dataset.changeBound = '1';
         mainSessionFile.addEventListener('change', () => {
             if (mainSessionFile.files.length) {
                 _handleSessionFileSelect(mainSessionFile.files[0], false);
@@ -908,6 +935,12 @@ function transitionToApp() {
  * @param {boolean} [opts.clearFileInputs=false]      - Clear protein/ligand file inputs.
  */
 function _resetAppState(opts = {}) {
+    // ── Release the session-restore lock ──
+    // A restore locks RESET away, so pressing it cannot normally race one. This
+    // is the escape hatch if the lock ever did stick: RESET always gives back a
+    // usable screen. Nothing here can interrupt a restore in progress.
+    _setRestoreLock(false);
+
     // ── Abort any in-flight generation polling ──
     if (_activeGenerationController) {
         _activeGenerationController.abort();
@@ -978,6 +1011,11 @@ function _resetAppState(opts = {}) {
     state._priorPlacedCenter = null;
     state._uploadedPriorCenterFilename = null;
     state._generating = false;
+    // Only restoreSession() raises this, but it must not outlive the restore:
+    // left true it would make every later mode switch skip the prior-cloud
+    // refresh (see onModeChange) for the rest of the page's life.
+    state._restoringSession = false;
+    state._restoreMaskFromSaved = false;
     state.anisotropicPrior = false;
     state.refLigandComPrior = false;
     state.proteinFullAtom = false;
@@ -1017,6 +1055,9 @@ function _resetAppState(opts = {}) {
     document.getElementById('ligand-placeholder')?.classList.remove('hidden');
     document.getElementById('ligand-success')?.classList.add('hidden');
     document.getElementById('ligand-info')?.classList.add('hidden');
+    // The info card is only hidden, so clear the affinity row explicitly:
+    // the next ligand re-shows the card and a leftover value would read as its own.
+    _showRefAffinity(null);
     // Hide de novo UI
     document.getElementById('pocket-only-toggle')?.classList.add('hidden');
     document.getElementById('num-heavy-atoms-group')?.classList.add('hidden');
@@ -1089,6 +1130,9 @@ function _resetAppState(opts = {}) {
     // Reset generation mode to de novo
     const denovoRadio = document.querySelector('input[name="gen-mode"][value="denovo"]');
     if (denovoRadio) denovoRadio.checked = true;
+    // Both inputs to the radios' `disabled` were cleared above (pocketOnlyMode /
+    // lbddScratchMode, and the restore lock at the top), so re-derive it.
+    _syncModeRadioAvailability();
     document.getElementById('atom-selection-section')?.classList.add('hidden');
     document.getElementById('fragment-growing-opts')?.classList.add('hidden');
     // Generate button
@@ -1278,6 +1322,8 @@ async function uploadProtein(input) { // NOSONAR
     if (!file) return;
     if (!_confirmDiscardResults('protein', input)) return;
 
+    // Which session this upload belongs to; checked again once it answers.
+    const epoch = _sessionEpoch;
     setBadge('loading', 'Uploading…');
     const formData = new FormData();
     formData.append('file', file);
@@ -1289,6 +1335,21 @@ async function uploadProtein(input) { // NOSONAR
         });
         if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();
+
+        // Something took the screen over while this upload was in flight — a
+        // session restore, which owns the job and the results now. Drop this
+        // response rather than run the reset block below over it; the discard
+        // the user confirmed was about the old session, not this one.
+        //
+        // The epoch, not the lock: a slow upload whose response lands just
+        // AFTER a successful restore has released the lock would otherwise wipe
+        // the restored results with no prompt, and one that lands after a
+        // restore which failed before taking over would be dropped for no
+        // reason, leaving the badge stuck on "Uploading…".
+        if (epoch !== _sessionEpoch) {
+            console.warn('Upload discarded: the session it belonged to is gone.');
+            return;
+        }
 
         // Reset all state from previous job when re-uploading a protein
         if (state.generatedModel !== null) {
@@ -1409,6 +1470,8 @@ async function fetchFromRCSB() {
     const fetchBtn = document.getElementById('rcsb-fetch-btn');
     fetchBtn.disabled = true;
     setBadge('loading', 'Fetching from RCSB…');
+    // Which session this fetch belongs to; checked again once it answers.
+    const epoch = _sessionEpoch;
 
     try {
         const resp = await authFetch(`${API_BASE}/fetch-rcsb`, {
@@ -1418,6 +1481,16 @@ async function fetchFromRCSB() {
         });
         if (!resp.ok) throw new Error(await resp.text());
         const data = await resp.json();
+
+        // Same guard as the uploads, and for the same reason: this is the other
+        // path that waits on an outside server, so it is the other one that can
+        // answer after a session restore has taken the screen, the job id and
+        // the results over — and then wipe all three with no prompt, since the
+        // discard the user confirmed was about the session that is now gone.
+        if (epoch !== _sessionEpoch) {
+            console.warn('RCSB fetch discarded: the session it belonged to is gone.');
+            return;
+        }
 
         // ── Reset state from any previous job (same as uploadProtein) ──
         if (state.generatedModel !== null) {
@@ -1533,9 +1606,8 @@ async function fetchFromRCSB() {
             state.numHeavyAtoms = data.ligand.num_heavy_atoms;
             _showNumHeavyAtomsField(data.ligand.num_heavy_atoms, 'from RCSB — editable');
 
-            // Ref affinity (not applicable for RCSB-fetched)
-            const refAffEl = document.getElementById('ligand-ref-affinity');
-            if (refAffEl) refAffEl.closest('.info-row')?.classList.add('hidden');
+            // Ref affinity (not applicable for RCSB-fetched, so this hides the row)
+            _showRefAffinity(data.ligand.ref_affinity);
 
             // Populate property filter panel
             if (data.ligand.ref_properties) {
@@ -1549,11 +1621,12 @@ async function fetchFromRCSB() {
             document.getElementById('sbdd-guidance')?.classList.add('hidden');
             document.getElementById('pocket-only-toggle')?.classList.add('hidden');
 
-            // Enable all generation modes
+            // Show all generation modes again; `disabled` is left to
+            // _syncModeRadioAvailability(), which also knows about the restore lock.
             document.querySelectorAll('input[name="gen-mode"]').forEach(r => {
-                r.disabled = false;
                 r.closest('.mode-option')?.classList.remove('hidden');
             });
+            _syncModeRadioAvailability();
             document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.remove('hidden');
 
             document.getElementById('rcsb-loaded-label').textContent =
@@ -1607,6 +1680,8 @@ async function uploadLigand(input) { // NOSONAR
         return;
     }
 
+    // Which session this upload belongs to; checked again once it answers.
+    const epoch = _sessionEpoch;
     setBadge('loading', 'Uploading…');
     const formData = new FormData();
     formData.append('file', file);
@@ -1628,6 +1703,21 @@ async function uploadLigand(input) { // NOSONAR
         }
         if (!resp.ok) throw new Error(await resp.text());
         data = await resp.json();
+
+        // Something took the screen over while this upload was in flight — a
+        // session restore, which owns the job and the results now. Drop this
+        // response rather than run the reset block below over it; the discard
+        // the user confirmed was about the old session, not this one.
+        //
+        // The epoch, not the lock: a slow upload whose response lands just
+        // AFTER a successful restore has released the lock would otherwise wipe
+        // the restored results with no prompt, and one that lands after a
+        // restore which failed before taking over would be dropped for no
+        // reason, leaving the badge stuck on "Uploading…".
+        if (epoch !== _sessionEpoch) {
+            console.warn('Upload discarded: the session it belonged to is gone.');
+            return;
+        }
 
         // For LBDD, the molecule upload returns a job_id
         if (isLBDD && data.job_id) {
@@ -1698,15 +1788,7 @@ async function uploadLigand(input) { // NOSONAR
         state.refHasExplicitHs = data.has_explicit_hs || false;
 
         // Show detected reference affinity
-        const refAffEl = document.getElementById('ligand-ref-affinity');
-        if (refAffEl && data.ref_affinity) {
-            const ra = data.ref_affinity;
-            refAffEl.textContent = `${ra.p_label}: ${ra.p_value.toFixed(2)}`;
-            refAffEl.title = `From SDF tag "${ra.raw_tag}"` + (ra.unit ? ` (${ra.assay_type} = ${ra.raw_value} ${ra.unit})` : '');
-            refAffEl.closest('.info-row')?.classList.remove('hidden');
-        } else if (refAffEl) {
-            refAffEl.closest('.info-row')?.classList.add('hidden');
-        }
+        _showRefAffinity(data.ref_affinity);
 
         document.getElementById('viewer-overlay')?.classList.add('hidden');
         renderLigand(data.sdf_data);
@@ -1748,11 +1830,13 @@ async function uploadLigand(input) { // NOSONAR
             document.getElementById('pocket-only-toggle')?.classList.add('hidden');
         }
 
-        // Re-enable conditional generation modes now that a reference ligand exists
+        // A reference ligand exists, so the conditional modes are back on the
+        // table. Show them; `disabled` is _syncModeRadioAvailability()'s, which
+        // also keeps them locked while a session restore is in flight.
         document.querySelectorAll('input[name="gen-mode"]').forEach(r => {
-            r.disabled = false;
             r.closest('.mode-option')?.classList.remove('hidden');
         });
+        _syncModeRadioAvailability();
         // Re-show filter-substructure checkbox
         document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.remove('hidden');
 
@@ -1792,6 +1876,172 @@ async function uploadLigand(input) { // NOSONAR
 // Pocket-Only Mode (SBDD) & Scratch Mode (LBDD) + Heavy Atoms Control
 // =========================================================================
 
+// True from the moment a session file has PASSED validation until the restore
+// has finished or failed — not from the moment one is picked, so a file that is
+// never going to load locks nothing. _handleSessionFileSelect() owns it and
+// _setRestoreLock() is the only thing that writes it. Declared up here because
+// its readers — _syncModeRadioAvailability(), uploadProtein() and uploadLigand()
+// — all sit far above its own code; they run long after this line has, so the
+// `let`'s temporal dead zone never comes into it.
+let _restoreInFlight = false;
+
+// The regions a restore rewrites. A restore takes a second or two and is NOT
+// cancellable: making it interruptible correctly took five attempts and broke
+// something new each time (a half-applied screen, a revived stale mode, a
+// teardown that wiped a fresh upload), so the screen is locked instead and the
+// restore always runs to completion. `inert` is the whole lock: one property per
+// region, it stops pointer AND keyboard interaction and takes the region out of
+// the tab order and the accessibility tree, and it does not touch `disabled`,
+// so it cannot fight the handful of places that own that.
+//
+// The topbar is in the list for RESET and the logo specifically: those two were
+// the source of every interruption bug, and they have no business running while
+// the restore is half-written. The two viewer toolbar rows are here for the same
+// reason — they are ordinary buttons, and hide-ligand pressed during the
+// renderResults await sets state.refLigandVisible = false, which
+// _restoreViewState() then never undoes. Only #viewer3d itself is left live: a
+// shift+click there can add an atom to state.fixedAtoms, but the chips are drawn
+// from that same state, so the screen and the request still agree — and making a
+// canvas the Mol* adapter owns `inert` is not something this change can test.
+const _RESTORE_LOCK_REGIONS = [
+    '#landing-page', '.topbar', '#setup-pane', '#results-panel', '#actionbar',
+    '#view-tabs', '.viewer-toolbar',
+];
+
+// Every request a restore waits on carries this as an AbortSignal timeout, which
+// is what makes the lock safe to hold: there is no way to wait for ever, so the
+// `finally` that releases it always runs. The restore awaits three fetches —
+// /api/session/restore, /register-checkpoint and the prior-cloud preview
+// (reached through renderResults too) — each with its own timeout, so the
+// bound is ~90 s of locked screen, plus the 4 s dwell if it then fails.
+// Bounded, not quick. Its fourth await, the 450 ms landing-transition
+// setTimeout, is NOT bounded by its timer alone: a throw in the callback would
+// leave the promise pending for ever, so the callback catches and rejects. The
+// timer bounds the wait; that try/catch is what bounds the promise.
+// (`inert` and `AbortSignal.timeout` are both of the same browser vintage as
+// the Mol* build this app ships, so the lock and its escape stand or fall
+// together rather than one without the other.)
+const RESTORE_REQUEST_TIMEOUT_MS = 30000;
+
+// How long the "this page will reload" toast stays up before the reload. Long
+// enough to read, short enough that nobody thinks the app has hung — and the
+// screen stays locked for the wait, so the delay cannot be used for anything.
+const RELOAD_TOAST_DWELL_MS = 4000;
+
+// Set only by _reloadAfterLostRestore(), which reloads on purpose after the
+// session it was restoring is already gone: the unload warning would otherwise
+// ask the user to confirm losing what has in fact been lost.
+let _suppressUnloadWarning = false;
+
+// Bumped every time something takes the screen over from under work that was
+// already in flight — today only a session restore, at its point of no return.
+// An upload captures it before its request and compares after, which is the
+// only identity that works for uploadProtein(), whose whole job is to create
+// the job id a staleness check would otherwise compare.
+let _sessionEpoch = 0;
+
+/**
+ * Swallow a file dropped anywhere while the screen is locked.
+ *
+ * `inert` takes the drop zones out of event targeting, so a drop lands on the
+ * document instead — and with no handler there the browser NAVIGATES to the
+ * file, discarding the page. On the landing page there is no `beforeunload` to
+ * warn about it either.
+ */
+function _swallowDrop(e) {
+    e.preventDefault();
+}
+
+/**
+ * Lock or unlock the screen for the duration of a session restore.
+ *
+ * Set once at the start of _handleSessionFileSelect() and released in its
+ * `finally`, which is the only release. It cannot stick: every request the
+ * restore waits on carries an AbortSignal timeout, so every path through that
+ * `try` terminates and reaches the `finally` — and _resetAppState() lowers the
+ * flag too, so RESET is still the escape hatch if anything ever gets past that.
+ */
+function _setRestoreLock(on) {
+    _restoreInFlight = on;
+    // querySelectorAll, not querySelector: a selector here may well match more
+    // than one region, and locking the first only would be a silent half-lock.
+    _RESTORE_LOCK_REGIONS.forEach(sel => {
+        document.querySelectorAll(sel).forEach(el => { el.inert = on; });
+    });
+    const bind = on ? document.addEventListener : document.removeEventListener;
+    bind.call(document, 'dragover', _swallowDrop);
+    bind.call(document, 'drop', _swallowDrop);
+    // The radios' own `disabled` reads the flag, so it agrees with the lock even
+    // if an upload that was already in flight re-enables them underneath it.
+    _syncModeRadioAvailability();
+}
+
+/**
+ * The only writer of `disabled` on the generation-mode radios.
+ *
+ * Two independent things take them away and both have to be honoured at once:
+ *
+ *  - a de novo-only run (pocket-only / LBDD-from-scratch) has no reference
+ *    ligand, so every conditional mode is off the table (_applyDenovoOnlyUI);
+ *  - a session restore in flight is part-way through writing the panels, the
+ *    selection and the prior cloud that a mode click would reconfigure
+ *    (_restoreInFlight).
+ *
+ * There were four writers, and the restore lost to all of them:
+ * _applyDenovoOnlyUI() runs inside the restore's own _applySavedSettingsToDom()
+ * step and handed six of the seven radios back mid-restore, and fetchFromRCSB(),
+ * uploadLigand() and _resetGenerationSettings() each re-enabled the lot. All
+ * four now un-hide their `.mode-option` rows and call this, which is the only
+ * place `disabled` is decided, so none of them can contradict the lock.
+ */
+function _syncModeRadioAvailability() {
+    const denovoOnly = state.pocketOnlyMode || state.lbddScratchMode;
+    document.querySelectorAll('input[name="gen-mode"]').forEach(r => {
+        const needsRefLigand = r.value !== 'denovo';
+        // `wasFrozen` is _freezeSidebar()'s marker, present exactly while it
+        // holds a control. Honoured here so a sync during a live generation (or
+        // during the post-generation lock) cannot hand the radios back mid-run;
+        // _freezeSidebar(false) restores them from that same marker, which
+        // records the denovo-only case correctly.
+        r.disabled = _restoreInFlight || ('wasFrozen' in r.dataset)
+            || (denovoOnly && needsRefLigand);
+    });
+}
+
+/**
+ * Put the input pane in (or out of) the "no reference ligand" shape that
+ * pocket-only (SBDD) and scratch (LBDD) de novo need: without a reference
+ * there is nothing for the conditional modes to keep or replace, so they go
+ * away along with the ligand upload boxes and the substructure filter.
+ *
+ * Derived from state, so enablePocketOnlyMode(), enableLbddScratchMode() and
+ * a session restore all put up the same screen. Re-showing what the modes
+ * hid is left to _resetAppState() / _resetGenerationSettings(), which own the
+ * "nothing loaded yet" screen.
+ */
+function _applyDenovoOnlyUI() {
+    const on = state.pocketOnlyMode || state.lbddScratchMode;
+    document.getElementById('pocket-only-btn')?.classList.toggle('active', state.pocketOnlyMode);
+    document.getElementById('lbdd-scratch-btn')?.classList.toggle('active', state.lbddScratchMode);
+    // Hide conditional modes that require a reference ligand. Their `disabled`
+    // is not set here: _syncModeRadioAvailability() is its only writer, because
+    // a session restore also wants them locked and this function runs from
+    // inside the restore (via the pocketOnlyMode / lbddScratchMode writers).
+    document.querySelectorAll('input[name="gen-mode"]:not([value="denovo"])').forEach(r => {
+        r.closest('.mode-option')?.classList.toggle('hidden', on);
+    });
+    _syncModeRadioAvailability();
+    // The filter-substructure checkbox (no substructure to filter against)
+    document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.toggle('hidden', on);
+    if (!on) return;
+    // Unselected upload options and guidance text
+    document.getElementById('ligand-upload-group')?.classList.add('hidden');
+    document.getElementById('pocket-only-toggle')?.classList.add('hidden');
+    document.getElementById('smiles-input-group')?.classList.add('hidden');
+    document.getElementById('lbdd-scratch-group')?.classList.add('hidden');
+    document.getElementById(state.lbddScratchMode ? 'lbdd-guidance' : 'sbdd-guidance')?.classList.add('hidden');
+}
+
 /**
  * Enable pocket-only de novo mode (SBDD).
  * The user uploaded a protein pocket file but no ligand.
@@ -1804,24 +2054,13 @@ async function enablePocketOnlyMode() {
     // Show the num heavy atoms field
     _showNumHeavyAtomsField(25, 'Pocket-only de novo (no reference ligand)');
 
-    // Hide unselected upload options and guidance text
-    document.getElementById('sbdd-guidance')?.classList.add('hidden');
-    document.getElementById('ligand-upload-group')?.classList.add('hidden');
-    document.getElementById('pocket-only-toggle')?.classList.add('hidden');
-
     // Hide viewer overlay
     document.getElementById('viewer-overlay')?.classList.add('hidden');
 
-    // Force de novo mode and disable non-applicable modes
+    // Force de novo mode; the rest of the no-reference screen follows state
     const denovoRadio = document.querySelector('input[name="gen-mode"][value="denovo"]');
     if (denovoRadio) denovoRadio.checked = true;
-    // Hide conditional modes that require a reference ligand
-    document.querySelectorAll('input[name="gen-mode"]:not([value="denovo"])').forEach(r => {
-        r.disabled = true;
-        r.closest('.mode-option')?.classList.add('hidden');
-    });
-    // Hide the filter-substructure checkbox (no substructure to filter against)
-    document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.add('hidden');
+    _applyDenovoOnlyUI();
 
     // Update UI
     updateGenerateBtn();
@@ -1863,24 +2102,13 @@ async function enableLbddScratchMode() {
     // Show the num heavy atoms field
     _showNumHeavyAtomsField(25, 'De novo from scratch (no reference molecule)');
 
-    // Hide unselected upload options and guidance text
-    document.getElementById('lbdd-guidance')?.classList.add('hidden');
-    document.getElementById('ligand-upload-group')?.classList.add('hidden');
-    document.getElementById('smiles-input-group')?.classList.add('hidden');
-    document.getElementById('lbdd-scratch-group')?.classList.add('hidden');
-
     // Hide viewer overlay
     document.getElementById('viewer-overlay')?.classList.add('hidden');
 
-    // Force de novo mode and disable non-applicable modes
+    // Force de novo mode; the rest of the no-reference screen follows state
     const denovoRadio = document.querySelector('input[name="gen-mode"][value="denovo"]');
     if (denovoRadio) denovoRadio.checked = true;
-    document.querySelectorAll('input[name="gen-mode"]:not([value="denovo"])').forEach(r => {
-        r.disabled = true;
-        r.closest('.mode-option')?.classList.add('hidden');
-    });
-    // Hide the filter-substructure checkbox (no substructure to filter against)
-    document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.add('hidden');
+    _applyDenovoOnlyUI();
 
     // Create a scratch job on the server
     try {
@@ -1955,6 +2183,13 @@ function _showNumHeavyAtomsField(refCount, hintText) {
 function _hideNumHeavyAtomsField() {
     const group = document.getElementById('num-heavy-atoms-group');
     if (group) group.classList.add('hidden');
+    // The count is being discarded, so clear the box with it: left standing it
+    // would read as the next ligand's / session's own value when the field is
+    // revealed again.
+    const input = document.getElementById('num-heavy-atoms');
+    if (input) input.value = '';
+    const hint = document.getElementById('num-heavy-atoms-hint');
+    if (hint) hint.textContent = '';
     state.numHeavyAtoms = null;
 }
 
@@ -2102,6 +2337,9 @@ async function _selectConformer(jobId, confIdx, conformers) {
             document.getElementById('ligand-heavy-atoms').textContent = data.num_heavy_atoms || '';
             document.getElementById('ligand-total-atoms').textContent = data.num_atoms || '';
         }
+        // A conformer comes from a typed SMILES, so it carries no SDF affinity
+        // tag; this clears the row rather than leaving the old reference's value.
+        _showRefAffinity(data.ref_affinity);
         _showRefLigandCard();
 
         document.getElementById('viewer-overlay')?.classList.add('hidden');
@@ -2616,6 +2854,14 @@ function onModeChange(mode) { // NOSONAR
     if (filterSubCb) {
         filterSubCb.checked = (mode !== 'denovo');
     }
+
+    // A session restore applies its saved mode through here, but the cloud is
+    // its own business: it has a saved centre and cloud that the lines below
+    // would throw away, and a saved atom selection (cleared above, put back by
+    // the restore) that the preview request depends on. The restore renders the
+    // saved cloud, or fetches the preview once the selection is back, itself —
+    // see "Re-render prior cloud" in restoreSession().
+    if (state._restoringSession) return;
 
     // Prior cloud preview: show for all conditional modes, clear for denovo.
     // Also update if anisotropic prior is active (to show directional cloud shape).
@@ -3505,11 +3751,12 @@ function _resetGenerationSettings() {
     _hideNumHeavyAtomsField();
     document.getElementById('pocket-only-btn')?.classList.remove('active');
     document.getElementById('lbdd-scratch-btn')?.classList.remove('active');
-    // Re-enable all generation mode radio buttons and show their labels
+    // Show every generation mode's label again; `disabled` is derived, not set
+    // here (see _syncModeRadioAvailability).
     document.querySelectorAll('input[name="gen-mode"]').forEach(r => {
-        r.disabled = false;
         r.closest('.mode-option')?.classList.remove('hidden');
     });
+    _syncModeRadioAvailability();
     // Re-show filter-substructure checkbox
     document.getElementById('filter-cond-substructure')?.closest('.setting-group')?.classList.remove('hidden');
 
@@ -3823,7 +4070,7 @@ async function startGeneration() { // NOSONAR
 
     // Fragment growing extras
     if (mode === 'fragment_growing') {
-        payload.grow_size = Number.parseInt(document.getElementById('grow-size').value) || 5;
+        payload.grow_size = _growSizeValue();
 
         // Priority: user-placed center coordinates > uploaded prior center file
         if (state._priorPlacedCenter) {
@@ -3872,6 +4119,11 @@ async function startGeneration() { // NOSONAR
         // for the first poll to determine the actual phase.
         progressText.textContent = 'Starting…';
         progressFill.style.width = '5%';
+        // Only now is the ranked list this button would undo on its way out.
+        // Hidden any earlier, a rejected request (bad gen mode or prior centre,
+        // a run already going for this job) would leave the ranked list on
+        // screen with no way back to the full round.
+        document.getElementById('rank-reset-btn')?.classList.add('hidden');
 
         // 2. Poll for completion — progress text is driven by job status
         //    (allocating_gpu → Allocating GPU…, generating → Generating…)
@@ -4063,6 +4315,11 @@ function _freezeSidebar(freeze) {
     // post-generation soft lock still allows "Generate N more".
     const ns = document.getElementById('n-samples');
     if (ns) ns.disabled = freeze && !!state._generating;
+    // Unfreezing re-enables only the controls that were enabled when the freeze
+    // began; a mode radio disabled for another reason keeps its `disabled` and
+    // has no other owner to give it back, so ask the one that decides (it is
+    // idempotent, and on freeze it agrees that they stay disabled).
+    _syncModeRadioAvailability();
 }
 
 /**
@@ -4361,12 +4618,39 @@ function _syncResultsCtx(results) {
     };
 }
 
-/** Reference affinity as detected from the uploaded SDF (shown in the setup pane's info card). */
-function _refAffinity() {
+/**
+ * Show the reference ligand's experimental affinity in the setup pane's info
+ * card, or hide that row when the ligand now loaded has none. The row is the
+ * only place the value appears, so every path that replaces the reference must
+ * call this: a value left from the previous reference reads as this one's.
+ * Pass state.ligandData.ref_affinity (the ligand it belongs to), never a
+ * remembered one.
+ */
+function _showRefAffinity(ra) {
     const el = document.getElementById('ligand-ref-affinity');
-    if (!el || el.closest('.info-row')?.classList.contains('hidden')) return null;
-    const m = /^\s*(p[A-Za-z0-9]+)\s*:\s*(-?\d+(?:\.\d+)?)/.exec(el.textContent || '');
-    return m ? { label: m[1], key: m[1].toLowerCase(), value: Number(m[2]) } : null;
+    if (!el) return;
+    const v = _fin(ra?.p_value);
+    if (v === null) {
+        el.textContent = '';
+        el.removeAttribute('title');
+        el.closest('.info-row')?.classList.add('hidden');
+        return;
+    }
+    el.textContent = `${ra.p_label}: ${v.toFixed(2)}`;
+    el.title = `From SDF tag "${ra.raw_tag}"` + (ra.unit ? ` (${ra.assay_type} = ${ra.raw_value} ${ra.unit})` : '');
+    el.closest('.info-row')?.classList.remove('hidden');
+}
+
+/**
+ * Reference affinity as detected from the uploaded SDF (shown in the setup
+ * pane's info card). Read from the loaded ligand, not from the card's text:
+ * the card is hidden (not cleared) on reset, so its text outlives the ligand.
+ */
+function _refAffinity() {
+    const ra = state.ligandData?.ref_affinity;
+    const v = _fin(ra?.p_value);
+    if (v === null || !ra.p_label) return null;
+    return { label: ra.p_label, key: String(ra.p_label).toLowerCase(), value: v };
 }
 
 /**
@@ -4475,9 +4759,23 @@ function _observeThumb(host) {
     _thumbIO.observe(host);
 }
 
+/**
+ * The number a generated molecule is labelled with, and the one the user and
+ * the plots name it by: its place in the round as generated. The array position
+ * is not an identity — "Rank" replaces state.generatedResults with the round
+ * re-ordered (and possibly truncated) by the server, which tags every entry
+ * with _original_idx for exactly this reason, and the analysis plots keep
+ * labelling by the generated position (local_idx). Without this, ranking would
+ * renumber the cards and a molecule discussed as #7 would become someone else.
+ */
+function _resultNum(result, i) {
+    return ((result?._original_idx != null) ? result._original_idx : i) + 1;
+}
+
 /** Build one ligand card. `i` indexes state.generatedResults (or the round's results when prev). */
 function _buildLigandCard(result, i, opts = {}) {
     const prev = !!opts.prev;
+    const num = _resultNum(result, i);
     const f = _ligandFields(result.properties);
     const card = document.createElement('div');
     card.className = prev ? 'result-card result-card-prev' : 'result-card';
@@ -4498,9 +4796,9 @@ function _buildLigandCard(result, i, opts = {}) {
     card.innerHTML = `
         <div class="rc-thumb" title="${escapeHtml(result.smiles || '')}">
             ${prev ? '' : `<input type="checkbox" class="result-card-checkbox save-ligand-cb" data-idx="${i}"
-                   aria-label="Select ligand #${i + 1}"
+                   aria-label="Select ligand #${num}"
                    onchange="event.stopPropagation(); updateSaveSelectedCount()">`}
-            <span class="rc-rank">#${i + 1}</span>
+            <span class="rc-rank">#${num}</span>
             ${pbHtml}${haHtml}
             <div class="rc-draw" data-smiles="${escapeHtml(result.smiles || '')}" data-variant="gen"></div>
         </div>
@@ -4524,7 +4822,9 @@ function _currentRoundCards() {
 let _resultsView = { sort: null, filter: 'all' };
 
 const _SORTS = {
-    gen: { label: 'generated', get: (r, i) => i, dir: 1 },
+    // By the card's number, not its array position: after "Rank" the array is
+    // the ranked order, and "generated" has to mean the generated order.
+    gen: { label: 'generated', get: (r, i) => _resultNum(r, i), dir: 1 },
     qed: { label: 'QED ↓', get: r => _pick(r.properties, ['qed', 'QED']), dir: -1 },
     mw: { label: 'MW ↑', get: r => _pick(r.properties, ['mol_weight', 'MolWt']), dir: 1 },
     logp: { label: 'LogP ↑', get: r => _pick(r.properties, ['logp', 'LogP']), dir: 1 },
@@ -4752,7 +5052,7 @@ async function renderResults(data) { // NOSONAR
             console.error(`Failed to render result card ${i}:`, e);
             const errCard = document.createElement('div');
             errCard.className = 'result-card result-card-error';
-            errCard.innerHTML = `<div class="result-card-content"><span class="result-title">Ligand #${i + 1}</span><span class="muted-text">Render error</span></div>`;
+            errCard.innerHTML = `<div class="result-card-content"><span class="result-title">Ligand #${_resultNum(result, i)}</span><span class="muted-text">Render error</span></div>`;
             curFrag.appendChild(errCard);
         }
     });
@@ -4793,7 +5093,7 @@ async function renderResults(data) { // NOSONAR
                     console.error(`Failed to render prev-round card ${j}:`, e);
                     const errCard = document.createElement('div');
                     errCard.className = 'result-card result-card-prev result-card-error';
-                    errCard.innerHTML = `<div class="result-card-content"><span class="result-title">Ligand #${j + 1}</span><span class="muted-text">Render error</span></div>`;
+                    errCard.innerHTML = `<div class="result-card-content"><span class="result-title">Ligand #${_resultNum(result, j)}</span><span class="muted-text">Render error</span></div>`;
                     body.appendChild(errCard);
                 }
             });
@@ -4938,7 +5238,7 @@ function showGeneratedLigand(idx, opts = {}) { // NOSONAR
     // Show 2D structure overlay (hide Interactions tab for LBDD)
     const _ov2d = document.getElementById('mol-2d-overlay');
     if (!opts.passive || (_ov2d && !_ov2d.classList.contains('hidden'))) {
-        showMol2D(result.smiles, `Ligand #${idx + 1}`, result.properties, result.sdf || '');
+        showMol2D(result.smiles, `Ligand #${_resultNum(result, idx)}`, result.properties, result.sdf || '');
     }
     document.getElementById('tab-interactions')?.classList.toggle('hidden', state.workflowType === 'lbdd');
 
@@ -5112,18 +5412,12 @@ async function setOriginalAsReference() {
         document.getElementById('ligand-total-atoms').textContent = data.num_atoms;
         document.getElementById('ligand-filename').textContent = orig.filename || 'Original';
 
-        // Reference affinity
-        const refAffEl = document.getElementById('ligand-ref-affinity');
+        // Reference affinity.
         // /set-reference re-reads the stored SDF and can lose its affinity tag;
         // the original ligand was captured with its tag, so fall back to that.
-        const restoredAff = data.ref_affinity || orig.ref_affinity;
-        if (refAffEl && restoredAff) {
-            const ra = restoredAff;
-            refAffEl.textContent = `${ra.p_label}: ${ra.p_value.toFixed(2)}`;
-            refAffEl.closest('.info-row')?.classList.remove('hidden');
-        } else if (refAffEl) {
-            refAffEl.closest('.info-row')?.classList.add('hidden');
-        }
+        // It is written onto ligandData so every reader sees the same value.
+        state.ligandData.ref_affinity = data.ref_affinity || orig.ref_affinity || null;
+        _showRefAffinity(state.ligandData.ref_affinity);
 
         _showNumHeavyAtomsField(data.num_heavy_atoms, 'from reference — editable');
         if (data.ref_properties) populatePropertyFilterPanel(data.ref_properties);
@@ -5355,17 +5649,10 @@ async function setAsReference(idx) { // NOSONAR
         document.getElementById('ligand-smiles').textContent = data.smiles_noH || data.smiles || '';
         document.getElementById('ligand-heavy-atoms').textContent = data.num_heavy_atoms;
         document.getElementById('ligand-total-atoms').textContent = data.num_atoms;
-        document.getElementById('ligand-filename').textContent = `Ligand #${idx + 1}`;
+        document.getElementById('ligand-filename').textContent = `Ligand #${_resultNum(result, idx)}`;
 
-        // Reference affinity
-        const refAffEl = document.getElementById('ligand-ref-affinity');
-        if (refAffEl && data.ref_affinity) {
-            const ra = data.ref_affinity;
-            refAffEl.textContent = `${ra.p_label}: ${ra.p_value.toFixed(2)}`;
-            refAffEl.closest('.info-row')?.classList.remove('hidden');
-        } else if (refAffEl) {
-            refAffEl.closest('.info-row')?.classList.add('hidden');
-        }
+        // Reference affinity (a generated ligand has no SDF tag, so this hides the row)
+        _showRefAffinity(data.ref_affinity);
 
         // De novo heavy atoms field
         _showNumHeavyAtomsField(data.num_heavy_atoms, 'from reference — editable');
@@ -5425,7 +5712,7 @@ async function setAsReference(idx) { // NOSONAR
         // Unlock sidebar
         _syncSidebarLock();
 
-        showToast(`Ligand #${idx + 1} set as reference`, 'success');
+        showToast(`Ligand #${_resultNum(result, idx)} set as reference`, 'success');
     } catch (e) {
         console.error('Failed to set reference:', e);
         let errMsg = 'Failed to set reference';
@@ -5880,7 +6167,7 @@ function _updateGrowSizeLegend() {
     if (state.genMode !== 'fragment_growing') return;
     const legend = document.getElementById('inpainting-legend');
     if (!legend) return;
-    const growSize = Number.parseInt(document.getElementById('grow-size')?.value) || 5;
+    const growSize = _growSizeValue();
     // Find the second .legend-row (the "To-be-generated" row)
     const rows = legend.querySelectorAll('.legend-row');
     if (rows.length >= 2) {
@@ -5959,7 +6246,7 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
     if (!state.ligandData && !state.pocketOnlyMode && !state.lbddScratchMode) return;
     let cloudSize;
     if (state.genMode === 'fragment_growing') {
-        cloudSize = Number.parseInt(document.getElementById('grow-size')?.value) || 5;
+        cloudSize = _growSizeValue();
     } else if (_ATOM_SELECT_MODES.has(state.genMode) && state.fixedAtoms.size > 0) {
         // For ALL atom-select modes (substructure, scaffold, linker, core):
         // cloud size = number of user-selected atoms to be replaced
@@ -5969,12 +6256,12 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
         // reference ligand or manual entry) or fall back to ligandData.
         cloudSize = state.numHeavyAtoms
             || state.ligandData?.num_heavy_atoms
-            || Number.parseInt(document.getElementById('grow-size')?.value) || 20;
+            || _growSizeValue() || 20;
     }
     const pocketCutoff = Number.parseFloat(document.getElementById('pocket-cutoff')?.value) || 6;
     const genMode = state.genMode || 'fragment_growing';
     const ringIdx = state._ringSystemIndex || 0;
-    const placedCenter = state._priorPlacedCenter;
+    const jobId = state.jobId;
     try {
         // Build query params
         const params = new URLSearchParams({
@@ -5998,9 +6285,32 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
             }
         }
 
-        const resp = await authFetch(`${API_BASE}/prior-cloud-preview/${state.jobId}?${params.toString()}`);
+        // This reply describes `jobId`. If the job has changed by the time it is
+        // in hand — RESET, or another session loaded — it describes nothing on
+        // screen: drawing it would overwrite the new session's own cloud, and
+        // state.priorCloud is saved into the next session file. Asked after
+        // every await, the body download included: a large cloud takes long
+        // enough on its own.
+        const staleJob = () => state.jobId !== jobId;
+        const resp = await authFetch(
+            `${API_BASE}/prior-cloud-preview/${jobId}?${params.toString()}`,
+            // A session restore awaits this one (directly and through
+            // renderResults) while the screen is locked, so it must not be able
+            // to wait for ever. A timed-out preview just leaves the cloud
+            // undrawn, which the catch below already handles.
+            { signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS) },
+        );
+        if (staleJob()) return;
         if (resp.ok) {
             const cloud = await resp.json();
+            if (staleJob()) return;
+            // Read the placed centre AFTER the awaits, never from before them:
+            // during the fetch the user may have pressed "Reset position" or
+            // uploaded a prior-centre file (both drop the centre, and the file
+            // then takes precedence) or dragged out a new one. A centre captured
+            // before would put the old coordinates back on screen and, because
+            // the payload prefers a placed centre, into the next request too.
+            const placedCenter = state._priorPlacedCenter;
 
             // If user has manually placed the cloud, shift to their chosen center
             if (placedCenter) {
@@ -6025,7 +6335,19 @@ async function _fetchAndRenderPriorCloudPreview() { // NOSONAR
             }
 
         } else {
+            // The centre the user placed (or a session restored) is a setting
+            // the next request sends as prior_center_coords, not a property of
+            // the cloud we failed to draw: clearPriorCloud() drops it, so put
+            // it back with its readout. Read after the await for the same
+            // reason as above — only a centre that is still current goes back,
+            // one the user cleared meanwhile must stay cleared.
+            const placedCenter = state._priorPlacedCenter;
             clearPriorCloud();
+            if (placedCenter) {
+                state._priorPlacedCenter = placedCenter;
+                _updatePriorCoordsDisplay(placedCenter);
+                document.getElementById('reset-prior-pos-btn')?.classList.remove('hidden');
+            }
         }
     } catch (e) {
         console.warn('Prior cloud preview fetch failed:', e);
@@ -6735,6 +7057,201 @@ function _deepCloneResults(allResults) {
     }));
 }
 
+// ── session.generationParams: one descriptor per control ─────────────────────
+// saveSession() reads this list and restoreSession() writes it back, so a
+// control described here cannot be saved without being restored. `fire` names
+// the event the control's own listener needs when a restore writes it: 'input'
+// for the sliders whose label is drawn by one, 'change' for the two checkboxes
+// that show and hide a slider group (see initAddNoiseToggle /
+// initFilterDiversityToggle — resetCurrentSession() leaves both groups shown,
+// so without the event an unticked box keeps its slider on screen).
+// Deliberately NOT on grow-size: its listener also schedules a prior-cloud
+// fetch, which would land after a restore and overwrite the cloud the session
+// carries.
+const _SESSION_GEN_PARAMS = [
+    { key: 'nSamples', id: 'n-samples', kind: 'num', fallback: 100, fire: 'input' },
+    { key: 'batchSize', id: 'batch-size', kind: 'num', fallback: 25, fire: 'input' },
+    { key: 'integrationSteps', id: 'integration-steps', kind: 'num', fallback: 100, fire: 'input' },
+    { key: 'pocketCutoff', id: 'pocket-cutoff', kind: 'num', fallback: 6, fire: 'input' },
+    { key: 'addNoise', id: 'add-noise', kind: 'bool', fallback: true, fire: 'change' },
+    { key: 'noiseScale', id: 'noise-scale', kind: 'num', fallback: 0.1, fire: 'input' },
+    { key: 'sampleMolSizes', id: 'sample-mol-sizes', kind: 'bool', fallback: false },
+    { key: 'filterValidUnique', id: 'filter-valid-unique', kind: 'bool', fallback: true },
+    { key: 'filterCondSubstructure', id: 'filter-cond-substructure', kind: 'bool', fallback: false },
+    { key: 'filterDiversity', id: 'filter-diversity', kind: 'bool', fallback: true, fire: 'change' },
+    { key: 'diversityThreshold', id: 'diversity-threshold', kind: 'num', fallback: 0.8, fire: 'input' },
+    { key: 'optimizeGenLigs', id: 'optimize-gen-ligs', kind: 'bool', fallback: false },
+    { key: 'optimizeGenLigsHs', id: 'optimize-gen-ligs-hs', kind: 'bool', fallback: false },
+    { key: 'calculatePbValid', id: 'calculate-pb-valid', kind: 'bool', fallback: false },
+    { key: 'filterPbValid', id: 'filter-pb-valid', kind: 'bool', fallback: false },
+    { key: 'calculateStrain', id: 'calculate-strain', kind: 'bool', fallback: false },
+    // 'int': the only whole-number box, and the one control a browser lets the
+    // user type out of range (min=1 max=50 are advisory on a typed number).
+    // Saved by the same expression _growSizeValue() reads it with.
+    { key: 'growSize', id: 'grow-size', kind: 'int', fallback: 5 },
+    { key: 'lbddOptimizeMethod', id: 'lbdd-optimize-method', kind: 'str', fallback: 'uff' },
+];
+
+/**
+ * A number control's value for every reader of it: the session, the request
+ * payload and the labels.
+ *
+ * Keeps a legitimate 0 — #noise-scale has min="0", and 0 noise is what the
+ * payload then sends — which `Number(v) || fallback` could not tell apart from
+ * a blank box. Out-of-range values fall back instead, because #grow-size is
+ * `type=number min=1 max=50` and a browser does not clamp a *typed* number: 0,
+ * -3 and 999 can all sit in that box. `min`/`max` are applied only when the
+ * attribute is really there — `Number(null)` is 0, so reading `min`
+ * unconditionally would impose a floor of zero on every control that declares
+ * none.
+ *
+ * What this does NOT do is make the box agree with the request: a typed 0 still
+ * *shows* 0 while the run uses 5. Agreeing on the fallback is as far as reading
+ * can get it; refusing the keystroke needs `min`/`max` enforcement in the
+ * markup, which is not this file. (The sliders cannot go out of range at all,
+ * typed or dragged: a range input clamps.)
+ */
+function _numFieldValue(el, fallback) {
+    const raw = el?.value;
+    const n = Number(raw);
+    if (raw === '' || raw == null || !Number.isFinite(n)) return fallback;
+    const bound = (attr, outside) => {
+        const v = el.getAttribute(attr);
+        return v !== null && v !== '' && Number.isFinite(Number(v)) && outside(Number(v));
+    };
+    if (bound('min', min => n < min) || bound('max', max => n > max)) return fallback;
+    return n;
+}
+
+/**
+ * The grow-size box as every reader of it must see it: a whole number of atoms,
+ * within the box's own min/max. The payload, the prior-cloud preview, the
+ * legend and the session all read it through here; `parseInt(...) || 5` used to
+ * be copied into each, and it passed a typed -3 or 999 straight to the server
+ * while the session recorded 5.
+ */
+function _growSizeValue() {
+    return Math.trunc(_numFieldValue(document.getElementById('grow-size'), 5));
+}
+
+function _collectGenParams() {
+    const out = {};
+    _SESSION_GEN_PARAMS.forEach(({ key, id, kind, fallback }) => {
+        const el = document.getElementById(id);
+        if (kind === 'bool') out[key] = el?.checked ?? fallback;
+        else if (kind === 'str') out[key] = el?.value || fallback;
+        // Whole-number box: truncate as _growSizeValue() does, so the saved value
+        // is exactly the one the request will carry.
+        else if (kind === 'int') out[key] = Math.trunc(_numFieldValue(el, fallback));
+        else out[key] = _numFieldValue(el, fallback);
+    });
+    return out;
+}
+
+/**
+ * Write saved generation parameters onto their controls.
+ * @param {Object} gp            session.generationParams (may be undefined)
+ * @param {boolean} [fire=false] also fire each descriptor's `fire` event, so
+ *                               slider labels and the two sub-option groups
+ *                               follow the values written here
+ */
+function _applyGenParams(gp, fire = false) {
+    if (!gp) return;
+    _SESSION_GEN_PARAMS.forEach(({ key, id, kind, fire: evtName }) => {
+        const el = document.getElementById(id);
+        const val = gp[key];
+        if (!el || val == null) return;
+        if (kind === 'bool') el.checked = val;
+        else el.value = val;
+        if (fire && evtName) el.dispatchEvent(new Event(evtName));
+    });
+}
+
+// ── session.settings: one writer per saved setting ───────────────────────────
+// Each writer puts one saved setting on screen, reading the state the request
+// payload reads, so the screen and the next request cannot disagree. They run
+// as one step (_applySavedSettingsToDom) AFTER onModeChange(), which starts the
+// mode from scratch and so reveals, clears or overwrites most of these
+// controls. Every key saveSession() writes under `settings` needs an entry —
+// new per-run settings belong there, and the check at the end of
+// _applySavedSettingsToDom() is what makes a missing one loud.
+const _SETTING_DOM_WRITERS = {
+    // Chips, selection spheres and the inpainting highlight, the way toggleAtom()
+    // redraws them after a manual change: onModeChange() drew all three from the
+    // empty selection it had just made. With nothing saved, the highlight is the
+    // server's default mask, which onModeChange() was allowed to fetch (see
+    // fetchAndHighlightInpaintingMask) — leave that one alone.
+    fixedAtoms: () => {
+        if (!state.ligandData) return;
+        updateSelectionUI();
+        _rebuildAllSpheres();
+        if (state.fixedAtoms.size > 0
+            && state.genMode !== 'substructure_inpainting'
+            && _ATOM_SELECT_MODES.has(state.genMode)) {
+            _syncAutoHighlightWithSelection();
+        }
+    },
+    // onModeChange() reveals this field for de novo but only fills it when
+    // state.numHeavyAtoms is unset, which a restore has already set: without
+    // this the box reads empty (or the last session's number) while the request
+    // sends the saved count.
+    numHeavyAtoms: () => {
+        const input = document.getElementById('num-heavy-atoms');
+        if (input) input.value = state.numHeavyAtoms ?? '';
+        const hint = document.getElementById('num-heavy-atoms-hint');
+        if (hint) hint.textContent = state.numHeavyAtoms == null ? '' : '(restored)';
+    },
+    // Both de novo-only flags drive the same screen; the call is idempotent.
+    pocketOnlyMode: () => _applyDenovoOnlyUI(),
+    lbddScratchMode: () => _applyDenovoOnlyUI(),
+    // For a mode they do not apply to, onModeChange() unticks both boxes and
+    // clears their state; for the modes that reveal them it writes neither box.
+    // A session that predates them restores as false: unticked and off, as it was.
+    anisotropicPrior: () => {
+        const cb = document.getElementById('anisotropic-prior-cb');
+        if (cb) cb.checked = state.anisotropicPrior;
+    },
+    refLigandComPrior: () => {
+        const cb = document.getElementById('ref-ligand-com-prior-cb');
+        if (cb) cb.checked = state.refLigandComPrior;
+    },
+    // DOM-only: nothing in state mirrors the seed, so this one reads the file.
+    seed: (settings) => {
+        const el = document.getElementById('gen-seed');
+        if (el) el.value = settings.seed ?? 42;
+    },
+    // Saved at the top level rather than under settings, but it is a setting:
+    // the readout and its reset button, for a centre the request sends as
+    // prior_center_coords. Written both ways round, so a session without a
+    // placed centre cannot inherit a readout from whatever ran before it.
+    priorPlacedCenter: () => {
+        _updatePriorCoordsDisplay(state._priorPlacedCenter);
+        document.getElementById('reset-prior-pos-btn')
+            ?.classList.toggle('hidden', !state._priorPlacedCenter);
+    },
+};
+
+/**
+ * Apply every saved setting to its control, in one step, from the state the
+ * request payload reads. Call after onModeChange() during a restore.
+ */
+function _applySavedSettingsToDom(session) {
+    const settings = session.settings || {};
+    Object.values(_SETTING_DOM_WRITERS).forEach(write => write(settings));
+    // onModeChange() also overwrites saved generation params (filter
+    // substructure follows the mode), so re-assert that block as a whole:
+    // cheaper than tracking which ones it touches today.
+    _applyGenParams(session.generationParams);
+    // Loud, not silent: a setting saveSession() added without a writer here
+    // would otherwise show the screen one value and send the request another.
+    Object.keys(settings).forEach(key => {
+        if (!(key in _SETTING_DOM_WRITERS)) {
+            console.warn(`Session setting "${key}" has no entry in _SETTING_DOM_WRITERS: `
+                + 'the screen may disagree with the next generation request.');
+        }
+    });
+}
+
 function saveSession() {
     const session = {
         version: 1,
@@ -6763,6 +7280,9 @@ function saveSession() {
             atoms: state.ligandData.atoms,
             bonds: state.ligandData.bonds,
             refProperties: state.ligandData.ref_properties,
+            // The server parses this from the SDF's property tags on upload and
+            // does not return it when a session is restored, so carry it here.
+            refAffinity: state.ligandData.ref_affinity || null,
         } : null,
         generation: {
             genMode: state.genMode,
@@ -6792,26 +7312,7 @@ function saveSession() {
             bindingSiteVisible: state.bindingSiteVisible,
             priorCloudVisible: state.priorCloudVisible,
         },
-        generationParams: {
-            nSamples: Number(document.getElementById('n-samples')?.value) || 100,
-            batchSize: Number(document.getElementById('batch-size')?.value) || 25,
-            integrationSteps: Number(document.getElementById('integration-steps')?.value) || 100,
-            pocketCutoff: Number(document.getElementById('pocket-cutoff')?.value) || 6,
-            addNoise: document.getElementById('add-noise')?.checked ?? true,
-            noiseScale: Number(document.getElementById('noise-scale')?.value) || 0.1,
-            sampleMolSizes: document.getElementById('sample-mol-sizes')?.checked ?? false,
-            filterValidUnique: document.getElementById('filter-valid-unique')?.checked ?? true,
-            filterCondSubstructure: document.getElementById('filter-cond-substructure')?.checked ?? false,
-            filterDiversity: document.getElementById('filter-diversity')?.checked ?? true,
-            diversityThreshold: Number(document.getElementById('diversity-threshold')?.value) || 0.8,
-            optimizeGenLigs: document.getElementById('optimize-gen-ligs')?.checked ?? false,
-            optimizeGenLigsHs: document.getElementById('optimize-gen-ligs-hs')?.checked ?? false,
-            calculatePbValid: document.getElementById('calculate-pb-valid')?.checked ?? false,
-            filterPbValid: document.getElementById('filter-pb-valid')?.checked ?? false,
-            calculateStrain: document.getElementById('calculate-strain')?.checked ?? false,
-            growSize: Number(document.getElementById('grow-size')?.value) || 5,
-            lbddOptimizeMethod: document.getElementById('lbdd-optimize-method')?.value || 'uff',
-        },
+        generationParams: _collectGenParams(),
         originalLigand: state.originalLigand,
         priorCloud: state.priorCloud,
         priorPlacedCenter: state._priorPlacedCenter,
@@ -6856,6 +7357,9 @@ function _restoreLigandUI(ligand, jobId) {
         num_atoms: ligand.numAtoms,
         num_heavy_atoms: ligand.numHeavyAtoms,
         ref_properties: ligand.refProperties,
+        // Sessions saved before this was recorded have none: the row then stays
+        // empty rather than keeping the value of whatever was loaded before.
+        ref_affinity: ligand.refAffinity || null,
     };
 
     // Rebuild _atomByIdx map
@@ -6887,6 +7391,7 @@ function _restoreLigandUI(ligand, jobId) {
     if (haEl) haEl.textContent = ligand.numHeavyAtoms;
     const taEl = document.getElementById('ligand-total-atoms');
     if (taEl) taEl.textContent = ligand.numAtoms;
+    _showRefAffinity(state.ligandData.ref_affinity);
 
     document.getElementById('viewer-overlay')?.classList.add('hidden');
     renderLigand(ligand.sdfData);
@@ -6896,10 +7401,14 @@ function _restoreViewState(vs) {
     if (vs.surfaceOn && state.proteinModel) toggleSurface();
     if (vs.proteinFullAtom && state.proteinModel) toggleFullAtom();
     if (vs.bindingSiteVisible && state.proteinModel && _getActiveLigandModel()) toggleBindingSite();
-    if (vs.refLigandVisible === false && state.ligandModel) {
-        state.refLigandVisible = false;
-        state.viewer.setStyle({ model: state.ligandModel }, { stick: { hidden: true }, sphere: { hidden: true } });
-        state.viewer.render();
+    // Through the toggle, like the three above: it is the only path that also
+    // takes away the labels, the selection spheres and the inpainting
+    // highlight the restore has just drawn (they would otherwise hang in empty
+    // space over a hidden ligand) and relabels the button. Hand-rolling the
+    // style here also did not hide anything: the Mol* adapter has no
+    // `hidden` style flag, so the "hidden" sticks and spheres were drawn.
+    if (vs.refLigandVisible === false && state.ligandModel && state.refLigandVisible) {
+        toggleRefLigandVisibility();
     }
     if (vs.genHsVisible !== state.genHsVisible) {
         state.genHsVisible = vs.genHsVisible;
@@ -6917,59 +7426,111 @@ function _restoreViewState(vs) {
     }
 }
 
-async function restoreSession(session, fromLanding) {
-    // ── Register checkpoint ──
-    const baseCkpt = session.workflow.baseCkptPath || session.workflow.ckptPath;
-    _initialCkptPath = baseCkpt;
-    _selectedCkptPath = session.workflow.ckptPath || baseCkpt;
-    _selectedWorkflow = session.workflow.type;
-    state.workflowType = session.workflow.type;
+async function restoreSession(session, fromLanding, progress = {}) {
+    // A restore is not cancellable: _handleSessionFileSelect() locks the screen
+    // (RESET, the logo, the sidebar, the viewer toolbar and the mode radios) for
+    // the whole of it and releases the lock in one `finally`. So nothing below
+    // needs to ask whether the screen it is writing still exists.
+    //
+    // `progress.screenTakenOver` tells the caller how much there is to undo if
+    // this throws. The file has already been parsed and validated, so a failure
+    // here is a server or render failure, not a bad pick.
 
-    try {
-        await authFetch(`${API_BASE}/register-checkpoint`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                ckpt_path: baseCkpt,
-                workflow_type: session.workflow.type,
-            }),
-        });
-    } catch (e) {
-        console.warn('Checkpoint registration failed during restore:', e.message);
-    }
-
-    // ── Recreate server-side job FIRST (before UI transition) ──
+    // ── Recreate the server-side job FIRST ──
+    // This is the only request that can fail before the takeover below, and it
+    // is deliberately the FIRST thing that happens: nothing on the CLIENT has
+    // been touched until it answers, so a rejection costs the user nothing they
+    // can see. It is not a promise about the server: this endpoint writes
+    // ckpt_path and workflow_type (server.py:631-634) before it parses the
+    // blocks that can still make it fail, so a 500 late in the handler leaves
+    // the server changed. Undoing that needs a server-side change; what is in
+    // reach here is not making a false claim about it.
+    //
+    // The /register-checkpoint POST that used to run AHEAD of this now runs
+    // after it (_registerRestoredCheckpoint), which is what keeps a pre-arming
+    // rejection from moving the user's checkpoint selection as well.
+    //
+    // Known and not fixed here: if this times out the server may still finish
+    // creating the job, and the client never learns its id, so the job's files
+    // sit in the job directory until the server's own cleanup takes them.
+    // Owning up to that needs a cancel endpoint, which is server.py's side of
+    // the line.
     const resp = await authFetch(`${API_BASE}/api/session/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(session),
+        // The lock is only safe because the requests a restore waits on cannot
+        // hang for ever: on a timeout they reject, the restore fails like any
+        // other failure, and the `finally` that releases the lock always runs.
+        signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS),
     });
     if (!resp.ok) {
-        const errBody = await resp.json().catch(() => ({}));
-        throw new Error(errBody.detail || 'Server failed to restore session');
+        throw new Error(await _errorDetail(resp, 'Server failed to restore session'));
     }
     const data = await resp.json();
+
+    // ── The point of no return ──
+    // Everything below belongs to the restored session, and none of it can be
+    // put back: the job id, the checkpoint and the workflow all move at once,
+    // and the transition replaces the screen. A failure from here on does NOT
+    // try to undo any of it — the caller reloads the page instead. Five
+    // separate defects came out of attempting a partial rollback (an LBDD
+    // layout left over `state` saying SBDD, a server left on the failed
+    // session's checkpoint, a lock dropped by the teardown it was meant to
+    // outlive, a rollback that overshot a Swap, a second throw skipping the
+    // rollback entirely); there is nothing left here to keep in agreement.
+    progress.screenTakenOver = true;
     state.jobId = data.job_id;
+    // Before the transition, because initMainApp() builds the layout from them,
+    // and before the POST, which sends what they end up saying. The POST aligns
+    // the USER SETTING with the model card; the restored job itself follows the
+    // server's own resolution, which it stored when it recreated the job
+    // (server.py:695) and which /generate prefers over the setting
+    // (server.py:3776-3780). The two agree unless a checkpoint has gone
+    // missing, in which case the server's fallback wins for this job and the
+    // card is the thing that is wrong.
+    _initialCkptPath = session.workflow.baseCkptPath || session.workflow.ckptPath;
+    _selectedCkptPath = session.workflow.ckptPath || _initialCkptPath;
+    _selectedWorkflow = session.workflow.type;
+    state.workflowType = session.workflow.type;
+    _sessionEpoch++;
+    await _registerRestoredCheckpoint();
 
     // ── Transition to main app if from landing ──
     if (fromLanding) {
         const landing = document.getElementById('landing-page');
         const mainApp = document.getElementById('main-app');
         landing.classList.add('fade-out');
-        await new Promise(resolve => {
+        await new Promise((resolve, reject) => {
             setTimeout(() => {
-                landing.classList.add('hidden');
-                mainApp.classList.remove('hidden');
-                initMainApp();
-                resolve();
+                // try/catch, because a throw in a setTimeout callback goes to
+                // the global handler, not to whoever is awaiting the promise:
+                // initMainApp() failing used to leave this promise pending for
+                // ever, so restoreSession never settled, the `finally` never
+                // ran, and the lock stayed on with RESET inside it — the one
+                // state this design must not be able to reach.
+                try {
+                    landing.classList.add('hidden');
+                    mainApp.classList.remove('hidden');
+                    initMainApp();
+                    resolve();
+                } catch (e) {
+                    reject(e);
+                }
             }, 450);
         });
     } else {
         resetCurrentSession(true);
     }
 
-    // ── Re-set jobId (resetCurrentSession clears it) ──
+    // ── Re-take what the transition cleared ──
+    // resetCurrentSession() drops the job id, forces _selectedCkptPath back to
+    // _initialCkptPath and releases the lock (it goes through _resetAppState,
+    // the escape hatch). Re-take all three; on the landing path none of them has
+    // changed and this is simply idempotent.
     state.jobId = data.job_id;
+    _selectedCkptPath = session.workflow.ckptPath || _initialCkptPath;
+    _setRestoreLock(true);
 
     // ── Restore state properties ──
     state.genMode = session.generation?.genMode || 'denovo';
@@ -6999,39 +7560,11 @@ async function restoreSession(session, fromLanding) {
     state.anisotropicPrior = session.settings?.anisotropicPrior || false;
     state.refLigandComPrior = session.settings?.refLigandComPrior || false;
 
-    // Restore seed input
-    const seedInput = document.getElementById('gen-seed');
-    if (seedInput) seedInput.value = session.settings?.seed ?? 42;
-
     // ── Restore generation parameters ──
-    const gp = session.generationParams;
-    if (gp) {
-        const _setVal = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.value = val; };
-        const _setChk = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.checked = val; };
-        _setVal('n-samples', gp.nSamples);
-        _setVal('batch-size', gp.batchSize);
-        _setVal('integration-steps', gp.integrationSteps);
-        _setVal('pocket-cutoff', gp.pocketCutoff);
-        _setChk('add-noise', gp.addNoise);
-        _setVal('noise-scale', gp.noiseScale);
-        _setChk('sample-mol-sizes', gp.sampleMolSizes);
-        _setChk('filter-valid-unique', gp.filterValidUnique);
-        _setChk('filter-cond-substructure', gp.filterCondSubstructure);
-        _setChk('filter-diversity', gp.filterDiversity);
-        _setVal('diversity-threshold', gp.diversityThreshold);
-        _setChk('optimize-gen-ligs', gp.optimizeGenLigs);
-        _setChk('optimize-gen-ligs-hs', gp.optimizeGenLigsHs);
-        _setChk('calculate-pb-valid', gp.calculatePbValid);
-        _setChk('filter-pb-valid', gp.filterPbValid);
-        _setChk('calculate-strain', gp.calculateStrain);
-        _setVal('grow-size', gp.growSize);
-        _setVal('lbdd-optimize-method', gp.lbddOptimizeMethod);
-        // Fire input events for sliders so display labels update
-        ['n-samples', 'batch-size', 'integration-steps', 'pocket-cutoff', 'noise-scale', 'diversity-threshold'].forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.dispatchEvent(new Event('input'));
-        });
-    }
+    // Before the mode is applied: onModeChange() and the prior-cloud preview
+    // read some of these controls (grow size). _applySavedSettingsToDom()
+    // re-asserts them afterwards, for the ones the mode overwrites.
+    _applyGenParams(session.generationParams, true);
 
     // Original ligand, prior cloud
     state.originalLigand = session.originalLigand || null;
@@ -7067,11 +7600,47 @@ async function restoreSession(session, fromLanding) {
     _applyWorkflowMode(state.workflowType);
     _updateSidebarVisibility();
 
+    // ── Apply the restored generation mode the way a click on it would ──
+    // Setting state.genMode above only changes the mode internally: the radio,
+    // the mode's own panels, the inpainting highlight and the prior cloud all
+    // stay on de novo, so the screen contradicts the mode that would be used.
+    // A saved selection is what the request will send, so the restore draws the
+    // highlight from it; with nothing saved the request falls back to the
+    // server's default mask, and the screen has to show that instead — so the
+    // mask fetch inside onModeChange() is only suppressed in the first case.
+    state._restoreMaskFromSaved = (session.settings?.fixedAtoms || []).length > 0;
+    // The radio is only the visible half. Ticking it and applying the mode are
+    // separate concerns, and the mode must be applied whether or not the radio
+    // was found: when the lookup failed, the old code silently skipped BOTH the
+    // mode and the selection, which is the audit's original finding (the panels
+    // stayed on de novo while the request sent the saved mode). A missing radio
+    // now says so instead.
+    const modeRadio = document.querySelector(`input[name="gen-mode"][value="${state.genMode}"]`);
+    if (modeRadio) {
+        modeRadio.checked = true;
+    } else {
+        console.warn(
+            `Session restore: no gen-mode radio for "${state.genMode}"; the mode is `
+            + 'applied but the radio and the run summary will not show it.'
+        );
+        showToast(`Unknown generation mode "${state.genMode}" in session`, 'error');
+    }
+    onModeChange(state.genMode);
+    // onModeChange() starts the mode from scratch (it is written for a user
+    // picking a new one), so put the saved selection it cleared back. Every
+    // control it revealed, cleared or overwrote is written from state in one
+    // step below (_applySavedSettingsToDom).
+    state.fixedAtoms = new Set(session.settings?.fixedAtoms || []);
+
     // ── Render generated results ──
     if (state.generatedResults.length > 0) {
         await renderResults({
             results: state.generatedResults,
             used_optimization: state.genUsedOptimization,
+            // The cloud the run produced, so renderResults() shows it instead of
+            // re-fetching a preview (which would overwrite state.priorCloud and,
+            // on a failed fetch, the placed centre with it).
+            prior_cloud: state.priorCloud,
         });
         if (state.activeResultIdx >= 0 && state.activeResultIdx < state.generatedResults.length) {
             showGeneratedLigand(state.activeResultIdx, { passive: true });
@@ -7080,23 +7649,28 @@ async function restoreSession(session, fromLanding) {
         updateSaveSelectedCount();
     }
 
+    // ── Put every saved setting on screen ──
+    // The one step that writes the controls onModeChange() revealed, cleared or
+    // overwrote, all of them, from the state the request payload reads. Runs
+    // after the results so nothing in rendering them can undo it.
+    _applySavedSettingsToDom(session);
+
     // ── Re-render prior cloud ──
-    if (state.priorCloud) {
-        renderPriorCloud(state.priorCloud);
+    // onModeChange() leaves the cloud to us (see the guard there). A session
+    // with results has had its saved cloud drawn by renderResults() above;
+    // otherwise prefer the saved one, and without it fetch the preview now that
+    // the selection and the placed centre are back, since both go into it.
+    if (state.generatedResults.length === 0) {
+        if (state.priorCloud) {
+            renderPriorCloud(state.priorCloud);
+        } else if (state.genMode !== 'substructure_inpainting') {
+            await _fetchAndRenderPriorCloudPreview();
+        }
     }
 
-    // ── Restore fixed-atom selection UI ──
-    if (session.ligand && state.fixedAtoms.size > 0) {
-        updateSelectionUI();
-    }
-
-    // ── Show num heavy atoms field in pocket-only mode ──
-    if (state.numHeavyAtoms != null && (state.pocketOnlyMode || state.lbddScratchMode)) {
-        _showNumHeavyAtomsField(state.numHeavyAtoms, '(restored)');
-    }
-
-    // ── Clear restore flag, then apply final view + zoom ──
+    // ── Clear the restore flags, then apply final view + zoom ──
     state._restoringSession = false;
+    state._restoreMaskFromSaved = false;
     _restoreViewState(session.viewState || {});
     // Frame the ligand (the generated one when that is what the session was
     // showing), as the normal upload / generation paths do. A bare zoomTo()
@@ -7117,10 +7691,148 @@ async function restoreSession(session, fromLanding) {
     showToast('Session restored', 'success');
 }
 
+// A session file is bigger than any hand-written JSON but smaller than the
+// uploads this app already takes (the server caps those at 50 MB,
+// server.py:534), so that is the bound used here too. The point is not to be
+// strict, it is that file.text() + JSON.parse on a multi-hundred-MB file
+// freezes or kills the tab — which would lose the very unsaved session the
+// validation below exists to protect.
+const MAX_SESSION_FILE_BYTES = 50 * 1024 * 1024;
+
+// The two workflows the app is built around; _applyWorkflowMode() gives
+// anything else the SBDD layout, which is why an unknown value has to be
+// refused rather than restored.
+const _WORKFLOW_TYPES = new Set(['sbdd', 'lbdd']);
+
+/** An abort from AbortSignal.timeout() says nothing useful on its own. */
+function _restoreFailureReason(e) {
+    return e.name === 'TimeoutError' ? 'the server did not answer in time' : e.message;
+}
+
+/**
+ * Align the user's registered checkpoint setting with the restored session.
+ *
+ * What this does NOT do is choose the model the restored job runs. /generate
+ * resolves gen_req.ckpt_path -> job.finetuned_ckpt_path -> job.ckpt_path ->
+ * the user setting (server.py:3776-3780), and /api/session/restore has already
+ * stored its own resolved path in the job (server.py:695), so the job wins and
+ * this POST writes only the setting (server.py:2138).
+ *
+ * It is still needed, for the case where the setting is all that is left:
+ * when BOTH ckptPath and baseCkptPath are missing, the restore endpoint logs
+ * "clearing ckpt_path", sets a LOCAL variable to None and skips its write
+ * (server.py:624-634), so without this POST the server would silently keep
+ * whatever was registered before — launch on checkpoint A, restore a session
+ * whose checkpoint came off another machine, and the card says B while the run
+ * uses A. Sending the path unconditionally makes that fail loudly with
+ * "Checkpoint not found" (worker.py:390) instead.
+ *
+ * Known gap, filed as a server-side change (the restore endpoint should return
+ * the path it resolved): when only ckptPath is missing, the endpoint stores
+ * baseCkptPath in the job while this POST registers the missing path. The job
+ * then generates from the base checkpoint while the card shows the missing one,
+ * and the next protein upload or RCSB fetch, which reads the setting, fails
+ * with "Checkpoint not found". One session, two behaviours. HEAD is silent in
+ * the same case; this at least makes half of it loud.
+ *
+ * It sends _selectedCkptPath, the path the model card shows, so the setting and
+ * the card agree; sending baseCkptPath (as the old pre-flight POST did) would
+ * overshoot a fine-tuned or swapped checkpoint.
+ *
+ * Placement: after /api/session/restore has succeeded, which is the whole
+ * point. Before it, this was the one thing that moved the user's checkpoint
+ * selection on a restore that then failed — and no rollback for that survived
+ * review. After it, a pre-arming rejection cannot touch it at all, and here it
+ * is past the point of no return, where a failure reloads anyway.
+ *
+ * Its own failure is not fatal: the server keeps what the restore endpoint
+ * resolved, which is at least a file that exists. But it is not silent either,
+ * because that value can disagree with the model card.
+ */
+async function _registerRestoredCheckpoint() {
+    try {
+        const resp = await authFetch(`${API_BASE}/register-checkpoint`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                ckpt_path: _selectedCkptPath,
+                workflow_type: _selectedWorkflow,
+            }),
+            signal: AbortSignal.timeout(RESTORE_REQUEST_TIMEOUT_MS),
+        });
+        if (!resp.ok) throw new Error(await _errorDetail(resp));
+    } catch (e) {
+        console.warn('Checkpoint registration failed during restore:', e.message);
+        showToast('The server may not have this session\'s checkpoint '
+            + 'registered. Re-select it before generating.', 'error');
+    }
+}
+
+// True from the moment a file is picked until the load has finished or failed —
+// taken synchronously, BEFORE the first await, which `_restoreInFlight` cannot
+// be: that one is the screen lock and must not go up for a file that turns out
+// to be unreadable. Without this, a large file still being read plus a second
+// small file gave two concurrent restores.
+let _sessionLoadBusy = false;
+
+/**
+ * Pick a session file and restore it. Uninterruptible, by design.
+ *
+ * Three phases, and the order of them is the whole point:
+ *
+ *  1. Read, parse and validate the file. NOTHING is locked or changed yet, so a
+ *     wrong pick — an old version, a results export, a truncated download — is
+ *     a toast and nothing else. The running session, unsaved results included,
+ *     is untouched. (Doing this inside the locked `try` was briefly a way to
+ *     lose three rounds of work to a mistyped filename.)
+ *  2. Lock the screen and run the restore. RESET, the logo, the mode radios,
+ *     the viewer toolbar and both "Load session" inputs are inside the locked
+ *     regions (and a file dropped anywhere is swallowed while it holds), and
+ *     every request the restore waits on carries an AbortSignal timeout (see
+ *     RESTORE_REQUEST_TIMEOUT_MS), so the `try` always terminates and the
+ *     `finally` that releases the lock always runs.
+ *  3. On failure, one of exactly two things, decided by whether the restore got
+ *     as far as taking the session over (`progress.screenTakenOver`):
+ *       - not yet: say so and stop. Nothing has been written, client or server,
+ *         so there is nothing to undo and the user keeps their session.
+ *       - already: the old session is gone and cannot be reconstructed, so the
+ *         user is told and sent to a freshly loaded landing page. There is no
+ *         partial rollback any more; see _reloadAfterLostRestore().
+ */
 async function _handleSessionFileSelect(file, fromLanding) {
     if (!file) return;
+    if (_sessionLoadBusy) {
+        showToast('A session is already loading', 'info');
+        return;
+    }
     if (!file.name.endsWith('.json')) {
         showToast('Please select a .json session file', 'error');
+        return;
+    }
+    if (file.size > MAX_SESSION_FILE_BYTES) {
+        const mb = (file.size / 1024 / 1024).toFixed(0);
+        showToast(`That file is ${mb} MB; session files are capped at `
+            + `${MAX_SESSION_FILE_BYTES / 1024 / 1024} MB`, 'error');
+        return;
+    }
+
+    _sessionLoadBusy = true;
+    try {
+        await _loadSessionFile(file, fromLanding);
+    } finally {
+        _sessionLoadBusy = false;
+    }
+}
+
+async function _loadSessionFile(file, fromLanding) {
+    // ── Phase 1: nothing is locked and nothing has changed ──
+    let session;
+    try {
+        session = JSON.parse(await file.text());
+        _validateSessionSchema(session);
+    } catch (e) {
+        console.error('Session file rejected:', e);
+        showToast('Not a usable session file: ' + e.message, 'error');
         return;
     }
 
@@ -7131,23 +7843,162 @@ async function _handleSessionFileSelect(file, fromLanding) {
         status.textContent = 'Restoring session\u2026';
     }
 
+    // restoreSession() raises this at the point it takes the session over (see
+    // "the point of no return" there). Per call, so overlapping calls — which
+    // _sessionLoadBusy already refuses — could not read each other's.
+    const progress = { screenTakenOver: false };
+
+    // ── Phase 2: locked ──
+    _setRestoreLock(true);
+    let failure = null;
     try {
-        const text = await file.text();
-        const session = JSON.parse(text);
-        _validateSessionSchema(session);
-        await restoreSession(session, fromLanding);
+        await restoreSession(session, fromLanding, progress);
     } catch (e) {
+        failure = e;
         console.error('Session restore failed:', e);
-        showToast('Failed to restore session: ' + e.message, 'error');
     } finally {
         if (status) status.classList.add('hidden');
+        // restoreSession() clears both on the way out, but a throw in between
+        // would skip that and leave the guards in onModeChange() and in the
+        // mask fetch armed for good.
+        state._restoringSession = false;
+        state._restoreMaskFromSaved = false;
+        // ── Phase 3 ──
+        if (failure && progress.screenTakenOver) {
+            await _reloadAfterLostRestore(failure);
+            // Deliberately NOT released. location.reload() returns at once and
+            // navigation happens later, so releasing here would hand back a
+            // half-restored screen for the rest of the current page's life.
+            // This is the one path with no escape hatch behind it: #reset-
+            // session-btn is inside .topbar, which the lock makes `inert`, so
+            // if the reload were refused the user would have to reload by hand.
+            // Accepted, because a refused location.reload() is not a state this
+            // app can be in without the browser already having taken over.
+            return;
+        }
+        if (failure) {
+            // "on screen", not "unchanged": /api/session/restore writes the
+            // server's ckpt_path and workflow_type before it parses the blocks
+            // that can still make it fail, so a late 500 does leave the server
+            // changed. What is true is that nothing the user is looking at moved.
+            showToast('Could not load that session: ' + _restoreFailureReason(failure)
+                + '. Nothing on screen was changed.', 'error');
+        }
+        // The single release. Harmless when a teardown has already lowered the
+        // flag, and harmless if the drop guards were never bound.
+        _setRestoreLock(false);
     }
 }
 
+/**
+ * End a restore that failed after it had already taken the session over.
+ *
+ * There is no way back to the old session from here: its job id, checkpoint,
+ * workflow and screen were all replaced before the failure, and the five
+ * attempts at putting them back one by one are what rounds six to eight were
+ * spent on. So this does the one thing that cannot be half-done — reloads the
+ * page, which lands on a clean landing page with every module variable at its
+ * initial value. The server may still hold the failed session's checkpoint:
+ * launchApp()'s own /register-checkpoint POST normally replaces it, but that
+ * call is not load-bearing there — it enters the app even if it fails — so this
+ * is "very likely rewritten", not "guaranteed".
+ *
+ * The toast is shown first and the reload delayed so the user reads why. The
+ * lock is RE-TAKEN for the wait rather than assumed: whichever step failed may
+ * have gone through resetCurrentSession(), whose _resetAppState() releases it,
+ * and a four-second window on a half-restored screen is exactly the kind of
+ * half-state this design is meant not to have. The unload guard is suppressed
+ * deliberately: it would otherwise ask the user to confirm losing a session
+ * that is already lost.
+ */
+async function _reloadAfterLostRestore(failure) {
+    _setRestoreLock(true);
+    const why = _restoreFailureReason(failure);
+    showToast(`Session restore failed (${why}). The partly loaded session cannot `
+        + 'be repaired, so this page will reload to a clean start. Nothing was '
+        + 'saved over your session file.', 'error');
+    _suppressUnloadWarning = true;
+    await new Promise(resolve => setTimeout(resolve, RELOAD_TOAST_DWELL_MS));
+    location.reload();
+}
+
+/**
+ * Everything the restore assumes about the file, checked while refusing still
+ * costs the user nothing.
+ *
+ * This is phase 1's whole value: once the restore has started it cannot be
+ * undone, so a field that is wrong in a way the restore does not notice turns
+ * into a session that loads "successfully" and then misbehaves — an unknown
+ * genMode that leaves the de novo radio ticked and Generate enabled until the
+ * server rejects the run, a string "false" in a checkbox param that is truthy
+ * and shows the box ticked, an unknown workflow type that silently gets the
+ * SBDD layout. All three are cheap to catch here.
+ *
+ * Deliberately NOT checked: a stale job id (the restore recreates the job
+ * server-side and overwrites it) and the size of `results` (big is slow, not
+ * wrong).
+ */
 function _validateSessionSchema(session) {
     if (session.version !== 1) throw new Error('Unsupported session version');
     if (!session.workflow?.type || !session.workflow?.ckptPath) {
         throw new Error('Invalid session file: missing workflow data');
+    }
+    if (!_WORKFLOW_TYPES.has(session.workflow.type)) {
+        throw new Error(`Unknown workflow type "${session.workflow.type}"`);
+    }
+
+    // Read off the radios rather than duplicated here, so adding a mode to
+    // index.html cannot leave this list behind. If the markup ever stops
+    // matching, skip the check instead of rejecting every file.
+    const mode = session.generation?.genMode;
+    const modes = [...document.querySelectorAll('input[name="gen-mode"]')].map(r => r.value);
+    if (mode != null && modes.length > 0 && !modes.includes(mode)) {
+        throw new Error(`Unknown generation mode "${mode}"`);
+    }
+
+    // ── Shapes the restore dereferences without checking ──
+    // The server accepts all four of these and answers 200; the client then
+    // throws PAST the arming point, where the only end state left is a reload
+    // that loses unsaved work. Hand-edited and hand-merged files are exactly
+    // what phase 1 is for, so they are caught here, where refusing is free.
+    const lig = session.ligand;
+    if (lig != null && !Array.isArray(lig.atoms)) {
+        // _restoreLigandUI() does state.ligandData.atoms.forEach() unguarded.
+        throw new Error('Invalid session file: the ligand has no atom list');
+    }
+    const rounds = session.generation?.allGeneratedResults;
+    if (rounds != null) {
+        if (!Array.isArray(rounds)) {
+            throw new Error('Invalid session file: allGeneratedResults is not a list');
+        }
+        // A null round, or one with no results, throws on the .map() that
+        // rebuilds them and again in every renderer that reads round.results.
+        rounds.forEach((round, i) => {
+            if (round == null || !Array.isArray(round.results)) {
+                throw new Error(`Invalid session file: generation round ${i + 1} has no results`);
+            }
+        });
+    }
+    const fixed = session.settings?.fixedAtoms;
+    if (fixed != null && !Array.isArray(fixed)) {
+        // new Set(non-iterable) throws; new Set("abc") silently makes three.
+        throw new Error('Invalid session file: fixedAtoms is not a list');
+    }
+
+    // Types, from the same descriptors that save and restore these: a wrong
+    // type here does not throw on restore, it just puts up a control that
+    // disagrees with the value behind it.
+    const gp = session.generationParams;
+    if (gp != null) {
+        if (typeof gp !== 'object' || Array.isArray(gp)) {
+            throw new Error('Invalid session file: generationParams is not an object');
+        }
+        const EXPECTED = { bool: 'boolean', num: 'number', int: 'number', str: 'string' };
+        for (const { key, kind } of _SESSION_GEN_PARAMS) {
+            const want = EXPECTED[kind];
+            if (gp[key] == null || !want || typeof gp[key] === want) continue;
+            throw new Error(`Setting "${key}" should be a ${want}, not a ${typeof gp[key]}`);
+        }
     }
 }
 
@@ -7544,8 +8395,7 @@ async function startActiveLearning() {
             }),
         });
         if (!resp.ok) {
-            const err = await resp.json().catch(() => ({ detail: resp.statusText }));
-            throw new Error(err.detail || 'Failed to start active learning');
+            throw new Error(await _errorDetail(resp, 'Failed to start active learning'));
         }
 
         // Poll for progress
@@ -7711,8 +8561,7 @@ async function confirmSaveCheckpoint() {
             body: JSON.stringify({ name }),
         });
         if (!resp.ok) {
-            const err = await resp.json().catch(() => ({}));
-            statusEl.textContent = err.detail || 'Failed to save checkpoint';
+            statusEl.textContent = await _errorDetail(resp, 'Failed to save checkpoint');
             statusEl.className = 'model-save-status error';
             statusEl.classList.remove('hidden');
             return;
@@ -7813,8 +8662,7 @@ async function confirmLoadCheckpoint(ckptPath) {
             body: JSON.stringify({ ckpt_path: ckptPath }),
         });
         if (!resp.ok) {
-            const err = await resp.json().catch(() => ({}));
-            showToast(err.detail || 'Failed to load checkpoint', 'error');
+            showToast(await _errorDetail(resp, 'Failed to load checkpoint'), 'error');
             return;
         }
         const data = await resp.json();
@@ -8605,6 +9453,13 @@ function _restoreAutoHighlight() {
 
 async function fetchAndHighlightInpaintingMask(mode) {
     if (!state.jobId || !state.ligandData) return;
+    // A session restore that HAS a saved selection draws the highlight from it:
+    // onModeChange() gets here before that selection is back, so the server's
+    // default mask would land after it and contradict the selection chips. With
+    // no saved selection the default mask is what the request falls back to, so
+    // it is also what the screen should show — let the fetch through, as for
+    // fragment_growing, which keeps no selection at all.
+    if (state._restoringSession && state._restoreMaskFromSaved && _ATOM_SELECT_MODES.has(mode)) return;
     // Don't add highlight spheres when the ref ligand is hidden
     if (!state.refLigandVisible) return;
     clearAutoHighlight();
@@ -8770,7 +9625,7 @@ function _showInpaintingLegend(mode, nFixed, nReplaced, isFixedMode) {
         // For fragment_growing, the "replaced" count is 0 — show grow_size instead
         const isFragGrowing = (mode === 'fragment_growing');
         const growSize = isFragGrowing
-            ? (Number.parseInt(document.getElementById('grow-size')?.value) || 5)
+            ? _growSizeValue()
             : nReplaced;
         const replacedLabel = isFragGrowing
             ? `To-be-generated (${growSize} atoms)`
