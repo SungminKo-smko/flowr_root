@@ -3222,6 +3222,58 @@ body {
     display: none;
 }
 
+/* ===== Mol* expanded viewport =====
+   Mol*'s own viewport "expand" button sets its layout's isExpanded, which
+   makes the plugin content position:fixed;inset:0 — the window is the viewer.
+   The plugin has no z-index, so the workbench chrome used to keep painting on
+   top of it (.view-tabs 11, .viewer-toolbar 10, .mol-2d-overlay 15, and the
+   side pane's positioned descendants, which come later in tree order).
+   viewer-adapter.js mirrors that flag onto <html> as .viewer-expanded — it
+   subscribes to layout.events.updated, so this follows however the flag
+   changes — and everything below is the whole response to it.
+
+   visibility, not display:none, for the chrome: the boxes survive, so the
+   workbench does not reflow on every toggle and nothing inside the panes
+   re-measures itself at 0×0 (the result list, the Plotly panes and the
+   molecule card all size themselves from geometry). Nothing here writes to a
+   chrome element at all, so a pane that was hidden before is still hidden
+   after, one that was open comes back open with its scroll offset, its
+   dragged width and its selection; removing the class is the whole restore. */
+html.viewer-expanded .topbar,
+html.viewer-expanded .actionbar,
+html.viewer-expanded .main-container>.panel,
+/* Row 1, row 2, the empty-state overlay (it points at the Set up run pane,
+   which is not on screen here) and the parked analysis views. Written as an
+   exclusion so a future sibling of the canvas is covered by default. */
+html.viewer-expanded .viewer-container>*:not(#viewer3d):not(.residue-hover-card):not(.mol-2d-overlay) {
+    visibility: hidden;
+}
+
+/* The canvas box follows the plugin to the whole window, instead of staying
+   where the pane left it. That keeps ONE geometry inside the viewer: Mol*'s
+   fixed content, this app's lasso canvas and the adapter's DOM atom-label
+   layer are all inset:0 of #viewer3d, and the labels are placed from its
+   bounding rect — anchored to the old 900px box they would be clipped by
+   .viewer3d-canvas's overflow:hidden halfway across the expanded viewer.
+   position:fixed also makes #viewer3d a stacking context, which keeps the
+   plugin's own button column below the two cards kept above. */
+html.viewer-expanded #viewer3d {
+    position: fixed;
+    inset: 0;
+}
+
+/* The hover card and the molecule card are viewer affordances, not chrome —
+   one names the residue under the cursor, the other the ligand on screen (its
+   collapsed title bar is the "LIGAND #32" badge) — so they stay. They are
+   positioned against .viewer-container, which is still only the left pane, so
+   they are re-anchored to the viewport; the offsets, the clamps and the
+   resize grip's --card-* keep working, now against the window. Their z-index
+   (12 and 15) already puts them over the plugin content. */
+html.viewer-expanded .residue-hover-card,
+html.viewer-expanded .mol-2d-overlay {
+    position: fixed;
+}
+
 /* Sized down from the modal header's 16px: row 2 is a 44px toolbar, and the
    toggle sits beside 12px toolbar buttons. */
 .viewer-toolbar .method-btn {

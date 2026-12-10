@@ -1543,6 +1543,17 @@ function _resetAppState(opts = {}) {
         _activeGenerationController = null;
     }
 
+    // ── Leave Mol*'s expanded viewport ──
+    // RESET means a clean screen, and an expanded viewer hides the whole
+    // workbench (the chrome is only `visibility:hidden`, so nothing here is
+    // restoring a layout — one class on <html> comes off). Its weight differs
+    // by caller: RESET in place leaves the viewer on screen, so Mol*'s own
+    // button stays reachable and this only keeps RESET from carrying a setting
+    // the user did not ask to keep; returnToLanding() then hides #main-app, and
+    // there this IS the way out, with the adapter's MutationObserver as the
+    // backup. Optional-called because older adapters lack the verb.
+    state.viewer?.exitExpanded?.();
+
     // ── Tear down 3D viewer contents ──
     if (state.generatedModel !== null) {
         state.viewer.removeModel(state.generatedModel);

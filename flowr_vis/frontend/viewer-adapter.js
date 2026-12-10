@@ -154,6 +154,127 @@
         }
         if (typeof ResizeObserver !== 'undefined') new ResizeObserver(_fit).observe(containerEl);
 
+        // ---- Mol*'s expand ("maximize") button -> the app's chrome steps aside ----
+        // Mol*'s viewport button toggles plugin.layout.state.isExpanded, which only
+        // puts `.msp-layout-expanded` (position:fixed; inset:0) on the plugin
+        // content; it is NOT the browser Fullscreen API (its command explicitly
+        // clears expandToFullscreen, the separate control hidden behind the
+        // button's hover box). Nothing told the page about it, so the workbench
+        // chrome kept painting over a viewer that is meant to be alone on screen:
+        // the fixed plugin content has z-index:auto, while .view-tabs (11),
+        // .viewer-toolbar (10) and .mol-2d-overlay (15) are flex items with a
+        // positive z-index, and the side pane's positioned descendants come later
+        // in tree order.
+        //
+        // The flag is mirrored onto <html> as one class; style.css does the rest
+        // (search "viewer-expanded" there). Nothing in this file ever writes to a
+        // chrome element, so "restore" is removing that one class - no per-element
+        // state to put back, and the chrome keeps its own `hidden` classes, its
+        // scroll positions and its selections because the CSS hides it with
+        // visibility, which destroys no boxes.
+        //
+        // Driven off layout.events.updated, not off a click handler on Mol*'s
+        // button, so Mol*'s Settings > Layout params or any plugin command are
+        // honoured too. Its command object (PluginCommands.Layout.Update) is not
+        // exported by the vendored bundle - layout.updateProps is what that
+        // command dispatches to, and the only published route back out.
+        const EXPANDED_CLASS = 'viewer-expanded';
+        let expandedOn = false;
+        let hideWatcher = null;
+
+        function _onLayoutUpdated() {
+            const on = !!(mv && mv.plugin.layout.state.isExpanded);
+            if (on === expandedOn) return;   // layout.events.updated fires for every layout prop
+            expandedOn = on;
+            if (on) _blurChrome();
+            document.documentElement.classList.toggle(EXPANDED_CLASS, on);
+            _watchViewerOffScreen(on);
+            // The class moves #viewer3d to position:fixed;inset:0, and Mol* sizes its
+            // drawing buffer from that box. The ResizeObserver above fires as well;
+            // this only makes the first frame after the toggle the right size.
+            _fit();
+        }
+
+        // Entering expanded hides the chrome with visibility, and a control that is
+        // visibility:hidden is not focusable - but the focus does not necessarily
+        // leave it. Chromium moves focus to the body by itself; WebKit does not
+        // focus a <button> on click at all, so on Safari the caret can still be in
+        // (say) the SMILES field when Mol*'s button is pressed, and the next
+        // keystrokes would go into an input nobody can see. Dropping the focus here
+        // settles it the same way in every browser.
+        //
+        // Only outside the viewer: a keyboard user who reached Mol*'s expand button
+        // with Tab must keep it focused, or there is no key that gets them back out.
+        // The focus is NOT put back on exit, deliberately - el.focus() scrolls its
+        // scroll container to reveal the element, and moving a side pane's scroll
+        // offset is exactly the kind of residue this whole change promises not to
+        // leave. Losing the caret is the smaller of the two.
+        function _blurChrome() {
+            const el = document.activeElement;
+            if (!el || el === document.body || el === document.documentElement) return;
+            if (containerEl.contains(el)) return;
+            if (typeof el.blur === 'function') el.blur();
+        }
+
+        // The way back out for the paths where the app parks the 3D canvas while it
+        // is expanded (an analysis view tab, or returning to the landing page):
+        // the chrome is hidden, so no control is reachable - not even Mol*'s own
+        // expand button, which goes off screen with the canvas. Mol* stays the only
+        // owner of the flag; this just asks it to clear it, exactly as its button
+        // does (that command clears expandToFullscreen with it).
+        function _leaveExpanded() {
+            if (!mv || !mv.plugin.layout.state.isExpanded) return;
+            try {
+                mv.plugin.layout.updateProps({ isExpanded: false, expandToFullscreen: false });
+            } catch (e) {
+                // Mol* kept the flag: at least hand the chrome back rather than
+                // leave the user on a screen with nothing on it.
+                console.warn('[molstar-backend] could not leave the expanded layout', e);
+                expandedOn = false;
+                document.documentElement.classList.remove(EXPANDED_CLASS);
+                _watchViewerOffScreen(false);
+            }
+        }
+
+        function _viewerOnScreen() {
+            // No client rect: display:none on the container or on anything above it.
+            if (!containerEl.getClientRects().length) return false;
+            // visibility is inherited, so this also catches a hidden ancestor.
+            return getComputedStyle(containerEl).visibility !== 'hidden';
+        }
+
+        // Attributes, not a poll or a timer: the app takes the canvas off screen by
+        // class only (.analysis-active on the viewer pane, .hidden on #main-app), so
+        // a class/style/hidden change on the container or on one of its ancestors is
+        // the only way that can happen. The decision is then made from the computed
+        // style, so this does not have to know which class names the app uses.
+        // Live only while expanded.
+        function _watchViewerOffScreen(on) {
+            if (!on || typeof MutationObserver === 'undefined') {
+                if (hideWatcher) { hideWatcher.disconnect(); hideWatcher = null; }
+                return;
+            }
+            if (hideWatcher) return;
+            hideWatcher = new MutationObserver(function () {
+                if (expandedOn && !_viewerOnScreen()) _leaveExpanded();
+            });
+            for (let el = containerEl; el; el = el.parentElement) {
+                hideWatcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
+            }
+        }
+
+        ready.then(function (viewer) {
+            try {
+                // The spec's initial value is applied through layout.setProps, which
+                // fires no event, so read it once here.
+                _onLayoutUpdated();
+                viewer.plugin.layout.events.updated.subscribe(_onLayoutUpdated);
+            } catch (e) {
+                console.warn('[molstar-backend] layout.events.updated unavailable: ' +
+                    'the expanded viewport will not hide the app chrome', e);
+            }
+        });
+
         // ---- selectors -> Mol* loci ----
         function _locusFor(entry, sel) {
             const structure = entry.structure;
@@ -921,6 +1042,13 @@
             zoomTo: zoomTo,
             render: function () { if (mv) { try { mv.plugin.canvas3d.requestDraw(); } catch (e) { /* ignore */ } } },
             resize: _fit,
+            // Read-only view of Mol*'s expanded layout, plus the way out of it.
+            // There is deliberately no way IN from here: Mol*'s own viewport button
+            // is the single control, so the two can never disagree. app.js can call
+            // exitExpanded() from a teardown (an in-place RESET leaves the viewer
+            // expanded and empty today) without having to know about Mol*.
+            isExpanded: function () { return expandedOn; },
+            exitExpanded: _leaveExpanded,
             setModelVisible: setModelVisible,
             selectedAtoms: selectedAtoms,
             modelToScreen: modelToScreen,
