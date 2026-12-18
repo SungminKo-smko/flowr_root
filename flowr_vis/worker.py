@@ -33,7 +33,7 @@ import traceback
 from argparse import Namespace
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -350,7 +350,27 @@ def _default_args(**overrides) -> Namespace:
         "substructure_inpainting": False,
         "substructure": None,
         "graph_inpainting": None,
-        "final_inpaint": False,
+        # The integration loop pins the fixed atoms back to the prior after every Euler
+        # step (`fm_pocket.py` calls `MolBuilder.inpaint_molecule`), but the final
+        # corrector prediction is pinned only when this flag is on. With it off the loop
+        # pinned every step and then returned that last, unpinned prediction, so the kept
+        # part came back moved. Measured on a paired A/B run (GLUT3, scaffold
+        # elaboration, 16 kept atoms, 30 samples, same seed): off, the kept substructure
+        # survived in 18 of 30 and the fixed atoms sat a median 0.607 A from the
+        # reference; on, they come back bit-identical in all 30, at 0.000 A. The price was
+        # the seam, because the kept atoms are frozen at the reference position while the
+        # new atoms are placed in the model's own frame and the bridging bond has to
+        # absorb the mismatch: the pin alone left 7 of 30 with a kept<->new bond outside
+        # the usual range (bonds inside the newly grown part were unaffected) and
+        # PoseBusters validity at 10/30. That price is no longer paid: post-processing now
+        # repairs the seam with a protein-aware MMFF minimization that holds every kept
+        # atom rigid (`_relax_seam_around_fixed_atoms`), which takes the seam defects to
+        # 0/30 and PoseBusters validity to 27/29 -- against 11/30 with the pin off. So the
+        # pin now costs nothing and buys the whole guarantee.
+        # `_default_args_mol` deliberately leaves this off: `generate_molecules`
+        # (`flowr/gen/generate.py`) does not forward the flag at all, so turning it on
+        # there would change nothing -- see `_mol_growing_translations` below.
+        "final_inpaint": True,
         "separate_pocket_interpolation": False,
         "separate_interaction_interpolation": False,
         "anisotropic_prior": False,
@@ -1740,6 +1760,716 @@ def _filter_against_history(
     return filtered
 
 
+# The four affinity heads a pocket checkpoint can carry, in the order the UI
+# leads with (pIC50 first). Same order and spelling as _build_result_dicts()
+# reads off the generated molecules, so the reference and the molecules it is
+# compared against are keyed identically all the way to the browser.
+_AFFINITY_KEYS = ("pic50", "pki", "pkd", "pec50")
+
+# How each is spelled in the metrics panel. The keys above are the wire format
+# (they match the SD properties predict_affinity_batch writes and the property
+# names the result dicts carry); these are for the one place the worker writes
+# text a person reads.
+_AFFINITY_LABELS = {
+    "pic50": "pIC50",
+    "pki": "pKi",
+    "pkd": "pKd",
+    "pec50": "pEC50",
+}
+
+
+# Coordinate jitter applied to the reference pose before the affinity head sees
+# it. Deliberately a CONSTANT, and deliberately zero.
+#
+# Not the run's own coord_noise_scale: that is the "Add noise" checkbox, which
+# sets the SAMPLING prior's noise for generation. It has nothing to do with
+# perturbing an already-known experimental pose, and letting it through meant an
+# unrelated checkbox silently moved the reference's number -- the card would
+# report a different affinity for the same molecule and the same checkpoint
+# depending on a generation option.
+#
+# Zero rather than scripts/predict_aff.sl's 0.1, because that template runs FOUR
+# seeds and averages (predict_aff.sl:37,63): the jitter there is a training-time
+# augmentation re-applied at inference and then averaged out. The UI scores once,
+# so a non-zero value would inject un-averaged variance into a single number the
+# user compares against a whole distribution. 0.0 is also what
+# predict_from_pdb.py declares as its own argparse default, and it makes the
+# reference number a pure function of (reference file, pocket cutoff,
+# checkpoint): it cannot drift between rounds for no reason, which matters
+# because the card prints it next to a round label.
+_REF_AFFINITY_NOISE_SCALE = 0.0
+
+
+def _model_has_affinity_head(model, hparams) -> bool:
+    """Does the loaded checkpoint actually carry the affinity heads?
+
+    ``predict_affinity`` is an ARCHITECTURE flag, fixed when the model is built:
+    ``scriptutil.load_model`` reads it out of the checkpoint's own
+    ``hyper_parameters`` and passes it to ``LigandGenerator``, which only then
+    constructs ``pic50_head`` / ``pkd_head`` / ``pki_head`` / ``pec50_head``.
+    The live decoder attribute is therefore the authoritative answer; hparams is
+    the fallback for a model object that does not expose the decoder (a LoRA
+    wrapper, a different backbone).
+
+    Asking first is not defensive padding -- the research code does NOT fail
+    loudly without the heads. ``LigandGenerator.forward`` always puts an
+    ``"affinity"`` key in its output dict and leaves the value ``None`` when the
+    heads are absent (flowr/models/pocket.py), so ``predict_affinity_batch``'s
+    ``assert "affinity" in output`` passes and the very next line raises a bare
+    ``TypeError: 'NoneType' object is not subscriptable``. Checking here is what
+    lets the UI say "this model does not predict affinity" instead of reporting
+    an internal error the user cannot act on.
+    """
+    decoder = getattr(getattr(model, "gen", None), "ligand_dec", None)
+    flag = getattr(decoder, "predict_affinity", None)
+    if isinstance(flag, bool):
+        return flag
+    return bool(hparams.get("predict_affinity", False))
+
+
+def _predict_reference_affinity(  # NOSONAR
+    job: Dict[str, Any],
+    config: "_GenerationConfig",
+    model,
+    hparams,
+    vocab,
+    vocab_charges,
+    vocab_hybridization,
+    vocab_aromatic,
+) -> Optional[Dict[str, Any]]:
+    """Score the uploaded reference ligand with the model's own affinity head.
+
+    The point of this is to put the reference on the SAME footing as the
+    generated molecules. The number the reference card used to show came from
+    the SDF's property tags -- an *experimental* measurement from whoever made
+    the file -- while every generated molecule carries the *model's prediction*.
+    Comparing the two is comparing different quantities. Running the affinity
+    head on the reference, in its own pocket, with the same checkpoint in the
+    same run, gives a number that is directly comparable with the distribution
+    it is drawn on top of.
+
+    Why a fresh args/dataloader instead of reusing the generation batch:
+    ``predict_affinity_batch`` conditions on the posterior ligand at t ~= 1, and
+    the generation dataloader's posterior is shaped by whatever mode the run is
+    in -- ``sample_mol_sizes`` resizes it, ``add_placeholder_ligand`` replaces it
+    with a dummy, and every inpainting mode hands the prior a partially-real
+    fragment, which changes the self-conditioning pass. So the pocket is built
+    with the same functions the generation path uses (``load_data_from_pdb`` ->
+    ``GeometricDataset`` -> ``get_dataloader``) and the same protein, ligand,
+    pocket cutoff and ``remove_hs``/``remove_aromaticity`` as the run, but with
+    the plain unconditional flag set of ``flowr/predict/predict_from_pdb.py`` --
+    the entrypoint this model's affinity numbers are published from. Deviating
+    from that would make the UI's number mean something different from the CLI's.
+
+    ``model.inpainting_mode`` is reset for the same reason: _run_flowr_generation
+    mutates it on the shared model singleton, and ``fm_pocket.forward`` feeds it
+    into ``_get_times``, so leaving it on would make a scaffold-hopping run score
+    the reference differently from a de novo one. It is restored afterwards.
+
+    What this number is NOT: calibrated against the violin it is drawn on.
+    predict_affinity_batch reads the head at lig time 1-1e-4 on the uploaded pose
+    with self-conditioning seeded from a zeroed cond_batch, while a generated
+    molecule's affinity is output["affinity"] at the LAST integration step
+    (flowr/gen/generate.py) -- t ~= 0.99, a ligand that is still being denoised,
+    and a cond_batch carried along its own trajectory. Same model, same pocket,
+    same affinity type, different point of the trajectory. The UI says so rather
+    than implying the two are interchangeable; nothing here tries to correct it.
+
+    Returns None when there is nothing to score (de novo / pocket-only has no
+    reference ligand), or a dict the browser renders directly:
+      {"status": "ok",          "values": {...}, "detail": None,   <provenance>}
+      {"status": "unsupported", "values": None,  "detail": "<why>", <provenance>}
+      {"status": "failed",      "values": None,  "detail": "<why>", <provenance>}
+    where <provenance> is pocket_cutoff and noise_scale: the two settings that
+    change the number, both reported so the card's tooltip can state them instead
+    of leaving the user to guess which cutoff the reference was scored at.
+    """
+    if not job.get("ligand_path"):
+        # De novo / pocket-only: the pocket was not cut around a ligand, so
+        # there is no reference molecule and nothing for the card to show.
+        return None
+
+    provenance = {
+        "pocket_cutoff": float(config.pocket_cutoff),
+        "noise_scale": _REF_AFFINITY_NOISE_SCALE,
+    }
+
+    if not _model_has_affinity_head(model, hparams):
+        return {
+            "status": "unsupported",
+            "values": None,
+            "detail": (
+                "this model does not predict affinity - the checkpoint was "
+                "trained without --predict_affinity, so it has no affinity head"
+            ),
+            **provenance,
+        }
+
+    # Checked before the forward pass, not only by the caller: this runs at 97%
+    # of a job the user can still cancel, and a cancel that arrived while the
+    # molecules were being written should not buy a pocket rebuild plus an
+    # affinity pass before it takes effect.
+    _raise_if_cancelled(job, "reference-affinity")
+
+    # Lazy, like every other heavy flowr import in this file: the module pulls in
+    # lightning, and an import failure here must not stop the worker booting.
+    from flowr.predict.predict import predict_affinity_batch
+
+    args = _default_args(
+        pdb_file=job["protein_path"],
+        ligand_file=job["ligand_path"],
+        pocket_cutoff=config.pocket_cutoff,
+        cut_pocket=True,
+        # See _REF_AFFINITY_NOISE_SCALE: fixed, and not the run's "Add noise".
+        coord_noise_scale=_REF_AFFINITY_NOISE_SCALE,
+        seed=config.seed,
+        # One system in the dataset, so this is just the DataLoader batch size.
+        batch_cost=1,
+        save_dir=str(WORK_DIR / job["job_id"] / "output"),
+    )
+
+    transform, interpolant = load_util(
+        args,
+        hparams,
+        vocab,
+        vocab_charges,
+        vocab_hybridization,
+        vocab_aromatic,
+    )
+    system = load_data_from_pdb(
+        args,
+        remove_hs=hparams["remove_hs"],
+        remove_aromaticity=hparams["remove_aromaticity"],
+        canonicalize_conformer=args.canonicalize_conformer,
+    )
+    dataset = GeometricDataset(
+        PocketComplexBatch([system]),
+        data_cls=PocketComplexBatch,
+        transform=transform,
+    )
+    dataloader = gen_util.get_dataloader(args, dataset, interpolant)
+    prior, posterior, _, _ = next(iter(dataloader))
+
+    saved_inpainting = (model.inpainting_mode, model.inpainting_mode_inf)
+    try:
+        model.inpainting_mode = False
+        model.inpainting_mode_inf = None
+        with torch.no_grad():
+            scored = predict_affinity_batch(
+                args,
+                model=model,
+                prior=prior,
+                posterior=posterior,
+                noise_scale=_REF_AFFINITY_NOISE_SCALE,
+                eps=1e-4,
+                seed=config.seed,
+                device=DEVICE,
+            )
+    finally:
+        model.inpainting_mode, model.inpainting_mode_inf = saved_inpainting
+
+    if not scored or scored[0] is None:
+        return {
+            "status": "failed",
+            "values": None,
+            "detail": "the model returned no scored reference ligand",
+            **provenance,
+        }
+
+    mol = scored[0]
+    values: Dict[str, float] = {}
+    for key in _AFFINITY_KEYS:
+        if mol.HasProp(key):
+            try:
+                values[key] = round(float(mol.GetProp(key)), 4)
+            except (ValueError, TypeError):
+                pass
+    if not values:
+        return {
+            "status": "failed",
+            "values": None,
+            "detail": "the affinity head produced no usable value",
+            **provenance,
+        }
+    return {"status": "ok", "values": values, "detail": None, **provenance}
+
+
+def _atoms_held_fixed(replace_indices: Iterable[int], num_ref_atoms: int) -> List[int]:
+    """The atoms the generator keeps, given the ones it was told to replace.
+
+    ``interpolant.custom_replace_indices`` -- the user's hand-picked selection -- lists
+    the atoms to REGENERATE. ``gen_util.filter_substructure`` needs the opposite: the
+    atoms that must come back unchanged. Inverting this by accident reproduces the
+    0%-match-rate bug exactly (the filter then requires precisely the part the user asked
+    to be replaced), so the inversion lives in one named, tested place.
+
+    ``num_ref_atoms`` must be counted on the same numbering the interpolant applied the
+    selection to -- the ligand after ``remove_hs``, i.e. ``system.ligand.seq_length`` --
+    which is also the numbering of every reference the filter matches against.
+    """
+    replace = {int(i) for i in replace_indices}
+    return [i for i in range(int(num_ref_atoms)) if i not in replace]
+
+
+# Where `_tag_seam_fixed_atoms` parks the kept-atom indices so they survive every
+# post-generation filter. The filters only ever *select* molecules -- they hand back the
+# same `Chem.Mol` objects -- so a property set at decode time is still there when
+# post-processing runs. The leading underscore keeps RDKit from writing it into the
+# exported SDF.
+_SEAM_FIXED_ATOMS_PROP = "_flowr_seam_fixed_atoms"
+
+
+def _tag_seam_fixed_atoms(gen_ligs: List[Any], fragment_mask, lig_mask=None) -> None:
+    """Record, on each decoded molecule, which of its atoms the generator pinned.
+
+    ``prior["fragment_mask"]`` is the mask the model itself inpaints against: `True`
+    means "hold this atom at the prior coordinate" (``MolBuilder.inpaint_molecule``
+    computes ``fragment_mask & lig_mask`` and overwrites the prediction there). It is the
+    single source of truth for both ways a mask can arise -- auto-derived by
+    ``ComplexInterpolant._determine_modes_and_extract_masks`` *and* overridden from the
+    user's selection, because ``custom_replace_indices`` is folded into that same mask
+    (``mask = ones; mask[replace_idx] = False``) before it is stored on the
+    ``PocketComplex``. That is why the kept set is read from here and not from
+    ``_filter_fixed_atoms``: the growing modes renumber the ligand (new atoms are
+    appended, see ``interpolate.py`` ``_append_virtual_nodes``), so reference-numbered
+    indices would be wrong there, while this mask is always in the prior's own numbering
+    -- which is also the decoded molecule's numbering.
+
+    Index correspondence holds because nothing between the mask and the molecule
+    reorders atoms: ``MolBuilder._extract_mols`` slices row ``idx`` to its first
+    ``mask.sum()`` atoms in order, and ``smolRD.mol_from_atoms`` adds exactly one atom
+    per token in that same order. ``generate_ligands_per_target`` returns the list in
+    batch order, so ``gen_ligs[i]`` belongs to ``fragment_mask[i]``.
+
+    That correspondence has one real hole, which is what ``lig_mask`` is for. Atoms whose
+    argmax is NOATOM are *deleted* from the decoded molecule and the survivors compacted
+    (``MolBuilder._remove_virtual_atoms``: ``coords = coords[real_mask]``). The growing
+    modes append their virtual nodes after the kept part (``interpolate.py``
+    ``_append_virtual_nodes``), so kept indices there survive; but in
+    ``scaffold_hopping``, ``scaffold_elaboration``, ``linker_inpainting`` and
+    ``substructure_inpainting`` the generated atoms are interleaved with the kept ones, so
+    one NOATOM decoded before a kept atom shifts every later kept index down by one. An
+    out-of-range index is caught in `_relax_seam_around_fixed_atoms`, but an in-range
+    misalignment would silently pin the wrong atoms, so it has to be caught here.
+
+    ``lig_mask`` is ``prior["lig_mask"]``: the complex-length mask whose row sum is this
+    system's ligand length (``PocketComplex.lig_mask`` is zeros over the pocket then ones
+    over ``len(self.ligand)``, virtual nodes included). That sum is exactly the number of
+    atoms ``MolBuilder._extract_mols`` slices for row ``idx`` before NOATOM removal --
+    ``n_atoms = mask.sum(dim=1)`` on the same mask, by way of
+    ``extract_ligand_from_complex``, whose ``mask`` is ones of length ``lig_mask[i].sum()``
+    -- so it is the length the ``fragment_mask`` row describes. ``fragment_mask`` itself
+    cannot supply it: it is `True`-means-kept, so its sum is the kept count, and its width
+    is the batch's padded maximum. When ``lig_mask`` is not given the described length is
+    unknown and only the padded width is available as an upper bound, which is weaker; the
+    generation loop always passes it.
+
+    The tag is written at decode time and consumed much later (post-processing), rather
+    than relaxing here, so the substructure filter still compares the geometry the model
+    actually produced.
+    """
+    if fragment_mask is None or not torch.is_tensor(fragment_mask):
+        return  # de novo: the collate stores `[]` when no system carries a mask
+    if fragment_mask.dim() != 2:
+        return
+    try:
+        mask = fragment_mask.detach().cpu().bool()
+        described: Optional[List[int]] = None
+        if torch.is_tensor(lig_mask) and lig_mask.dim() == 2:
+            described = lig_mask.detach().cpu().bool().sum(dim=1).tolist()
+        n_misaligned = 0
+        for idx, mol in enumerate(gen_ligs):
+            if mol is None or idx >= mask.size(0):
+                continue
+            if described is not None and idx < len(described):
+                n_described = int(described[idx])
+            else:
+                # No per-row length to compare against; the padded row width is the one
+                # reachable bound (the real length can only be smaller).
+                n_described = int(mask.size(1))
+            if mol.GetNumAtoms() != n_described:
+                # NOATOM atoms were dropped and the rest renumbered, so the mask's indices
+                # no longer name this molecule's atoms. Leave it untagged: it is then
+                # simply not repaired, which is always safe, rather than repaired around
+                # the wrong atoms.
+                n_misaligned += 1
+                continue
+            kept = mask[idx].nonzero(as_tuple=True)[0].tolist()
+            if kept:
+                mol.SetProp(_SEAM_FIXED_ATOMS_PROP, ",".join(str(i) for i in kept))
+        if n_misaligned:
+            # Once for the batch, not once per molecule: a batch where the model drops a
+            # NOATOM tends to drop several.
+            logger.warning(
+                "[FLOWR] Seam relaxation skipped for %d of %d molecules in this batch: "
+                "virtual atoms were removed, so the pinned-atom mask no longer matches "
+                "the decoded numbering",
+                n_misaligned,
+                len(gen_ligs),
+            )
+    except Exception as exc:  # never break generation over bookkeeping
+        logger.warning("[FLOWR] Could not tag pinned atoms for seam relaxation: %s", exc)
+
+
+def _seam_fixed_atoms(mol) -> Optional[List[int]]:
+    """The kept-atom indices `_tag_seam_fixed_atoms` left on `mol`, or None."""
+    if mol is None or not mol.HasProp(_SEAM_FIXED_ATOMS_PROP):
+        return None
+    try:
+        raw = mol.GetProp(_SEAM_FIXED_ATOMS_PROP)
+        return [int(tok) for tok in raw.split(",") if tok != ""]
+    except (ValueError, TypeError):
+        return None
+
+
+def _seam_repair_applies(args, model) -> bool:
+    """True exactly when the generator will pin kept atoms, i.e. when there is a seam.
+
+    This mirrors, deliberately literally, the one condition ``fm_pocket._generate`` tests
+    before calling ``inpaint_molecule`` on the final corrector prediction:
+    ``final_inpaint and self.inpainting_mode and self.inpainting_mode_inf == "fragment"``.
+
+    It reads ``model`` rather than the selected mode because the two are not the same set.
+    ``gen_util.get_conditional_mode`` returns eight modes; ``_mode_inf_map`` in
+    ``_run_flowr_generation`` maps six of them to ``"fragment"``. In the other two,
+    ``fragment_inpainting`` and ``interaction_conditional``, ``inpainting_mode_inf`` stays
+    `None`, nothing is pinned, and there is no seam -- so a repair there would pin the
+    model's own prediction as if it were a kept scaffold, pay about a second of MMFF per
+    molecule for nothing, and report a "pinned atoms unchanged" rate that means nothing.
+    (``interaction_conditional`` is worse still: its ``fragment_mask`` is an interaction
+    mask, not a kept-atom mask.) Reading ``inpainting_mode_inf`` instead of re-listing the
+    six mode names also means this cannot drift when a mode is added to ``_mode_inf_map``.
+    """
+    return (
+        bool(getattr(args, "final_inpaint", False))
+        and bool(getattr(model, "inpainting_mode", False))
+        and getattr(model, "inpainting_mode_inf", None) == "fragment"
+    )
+
+
+# How many MMFF iterations the seam repair gets. Swept 50/100/200/400 on the same 30
+# molecules: the geometry is already converged at 50 -- 0 seam-bond outliers, no
+# ligand-protein contact under 2.0 A, minimum distance 2.34-2.36 A -- and PoseBusters
+# validity is flat across the sweep (27/29 at 50 and at 100, 28/29 at 200, which is one
+# molecule at n=29, not a difference). The cost is not flat: 1.02 s/mol at 50 against
+# 2.47 s/mol at 200. Named so a harder case can raise it in one place.
+_SEAM_RELAX_MAX_ITS = 50
+
+# Residue-selection radius for the rigid pocket the seam repair minimizes against. This is
+# `LigandPocketOptimization`'s own cutoff and not the generation pocket cutoff: it decides
+# only how much protein the force field is allowed to see.
+_SEAM_POCKET_CUTOFF = 6.0
+
+
+def _seam_pocket(
+    cache: Dict[str, Any],
+    protein_path: Optional[str],
+    ligand_mol,
+    pocket_cutoff: float = _SEAM_POCKET_CUTOFF,
+):
+    """The rigid pocket the seam repair minimizes against, built once per job.
+
+    Built from the **full uploaded protein** (``job["protein_path"]``), not from
+    ``model.retrieve_pdbs_with_hs`` the way the ``optimize_gen_ligs`` block below does.
+    That one is a truncated pocket, and relaxing against it put ligand atoms 0.34 A from a
+    protein atom in 30 of 30 molecules -- the wall the ligand needs to feel was cut away.
+    ``pocket_from_pdb`` does its own ``pocket_cutoff`` residue selection from whatever PDB
+    it is handed, so handing it the whole protein is both the correct input and a cheap
+    one.
+
+    ``add_hydrogens=True`` is the path that matters. Without it, ``MolFromPDBFile`` on an
+    unprotonated protein leaves the aromatic side chains (His/Trp/Tyr/Phe) unkekulizable
+    and every single molecule dies with ``KekulizeException`` during ``SanitizeMol`` of the
+    complex: measured 30 failures out of 30 with it off against 29 successes out of 30 with
+    it on. (The ``optimize_gen_ligs`` path gets away without it because it is handed an
+    already-protonated PDB.) The one case where it must *not* be used is an upload that is
+    already protonated, where ``hydride`` refuses outright ("Input structure already
+    contains hydrogen atoms") -- so that is the fallback, and only that. The pocket is
+    sanitized once here either way, so an unkekulizable pocket is caught at build time
+    rather than once per molecule.
+
+    One pocket serves every molecule in the job. The selection is by distance to a ligand
+    and all samples occupy the same site, so the first relaxable molecule defines it;
+    rebuilding per molecule measured 0.75 s each (3.28 s/mol end to end) against 0.73 s
+    once (2.63 s/mol). ``cache`` is written *before* the build so a failure is remembered
+    too -- a job whose pocket cannot be built pays for the attempt once, not once per
+    molecule -- and the caller only calls this when it has a molecule to relax, so a job
+    with nothing to repair never builds a pocket at all.
+
+    Returns `None` when the pocket cannot be built, which the relaxation reads as "skip".
+    """
+    if "pocket" in cache:
+        return cache["pocket"]
+    cache["pocket"] = None
+    if not protein_path or ligand_mol is None:
+        return None
+    work_dir = None
+    try:
+        # Lazy: `flowr.util.functional` drags in prolif/MDAnalysis, and the repo's
+        # optional-toolkit convention keeps those out of import time.
+        from flowr.util.functional import LigandPocketOptimization, ligand_from_mol
+
+        src = Path(protein_path)
+        if not src.is_file():
+            logger.warning(
+                "[FLOWR] Seam relaxation disabled: no protein file at %s", src
+            )
+            return None
+        # `pocket_from_pdb(add_hydrogens=True)` writes its protonated copy beside the file
+        # it was given, by string-replacing ".pdb" in the path -- which for a path that
+        # does not end in ".pdb" is the input path itself. Hand it a throwaway copy so the
+        # user's upload can never be overwritten and the job directory stays clean.
+        work_dir = Path(tempfile.mkdtemp(prefix="flowr_seam_pocket_"))
+        work_pdb = work_dir / "protein.pdb"
+        if src.suffix.lower() in (".cif", ".mmcif"):
+            # The upload is accepted as .pdb, .cif or .mmcif (see the frontend's
+            # `accept` list and `server.py`), and `server.py` stores it verbatim under
+            # its own extension. A byte copy of mmCIF text into a file called
+            # `protein.pdb` is not a PDB: `Chem.MolFromPDBFile` returns None, the outer
+            # handler caches that None, and the repair is silently off for the whole job.
+            # Convert instead -- biotite is a declared dependency and `server.py` and
+            # `interaction_diagram.py` already read mmCIF through `pdbx` this way. The
+            # import stays lazy to match the rest of this module.
+            try:
+                import biotite.structure.io.pdb as pdb_io
+                import biotite.structure.io.pdbx as pdbx
+
+                cif_file = pdbx.CIFFile.read(str(src))
+                atoms = pdbx.get_structure(cif_file, model=1)
+                pdb_out = pdb_io.PDBFile()
+                pdb_io.set_structure(pdb_out, atoms)
+                pdb_out.write(str(work_pdb))
+            except Exception as exc:
+                # Named cause: the generic "could not build the pocket" below gave no
+                # hint that the upload's format, not the protein, was the problem.
+                logger.warning(
+                    "[FLOWR] Seam relaxation disabled: could not convert the mmCIF "
+                    "upload %s to PDB (%s)",
+                    src.name,
+                    exc,
+                )
+                return None
+        else:
+            shutil.copyfile(src, work_pdb)
+
+        lig = ligand_from_mol(ligand_mol, add_hydrogens=True)
+        if lig is None:
+            logger.warning(
+                "[FLOWR] Seam relaxation disabled: could not read the pocket-defining "
+                "ligand"
+            )
+            return None
+        optimizer = LigandPocketOptimization(
+            pocket_cutoff=pocket_cutoff, strip_invalid=True
+        )
+        pocket = None
+        for add_hydrogens in (True, False):
+            try:
+                pocket = optimizer.pocket_from_pdb(
+                    str(work_pdb),
+                    lig,
+                    process_pocket=True,
+                    add_hydrogens=add_hydrogens,
+                )
+                break
+            except Exception as exc:
+                if not add_hydrogens:
+                    raise
+                logger.info(
+                    "[FLOWR] Seam relaxation: protonating the pocket failed (%s); "
+                    "using the upload's own hydrogens",
+                    exc,
+                )
+        if pocket is None or pocket.GetNumAtoms() == 0:
+            logger.warning("[FLOWR] Seam relaxation disabled: empty pocket")
+            return None
+        # Raises for a pocket the complex could never be sanitized with (the classic one
+        # is an unkekulizable His/Trp/Tyr/Phe side chain); the outer handler turns that
+        # into one warning for the job instead of one per molecule.
+        Chem.SanitizeMol(Chem.Mol(pocket))
+        cache["pocket"] = pocket
+        logger.info(
+            "[FLOWR] Seam relaxation pocket: %d atoms within %.1f A (built once)",
+            pocket.GetNumAtoms(),
+            pocket_cutoff,
+        )
+        return pocket
+    except Exception as exc:
+        logger.warning(
+            "[FLOWR] Seam relaxation disabled: could not build the pocket (%s)", exc
+        )
+        return None
+    finally:
+        if work_dir is not None:
+            # `process_pocket=True` reads both PDBs into RDKit before returning, so
+            # nothing needs the files afterwards.
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def _relax_seam_around_fixed_atoms(
+    mol,
+    kept_atoms: Iterable[int],
+    pocket,
+    max_iters: int = _SEAM_RELAX_MAX_ITS,
+):
+    """Relax the generated atoms of `mol` inside a rigid `pocket`, kept atoms nailed down.
+
+    ``final_inpaint`` freezes the kept atoms at their reference coordinates while the new
+    atoms are placed in the model's own frame, so the bond that bridges the two has to
+    absorb the mismatch. Measured on a paired A/B run (GLUT3, scaffold elaboration, 16 kept
+    atoms, 30 samples): 7 of 30 came back with a kept<->new bond outside 1.1-1.8 A, and
+    PoseBusters' bond_lengths, bond_angles and internal_steric_clash checks all got worse,
+    while bonds *inside* the new part were untouched. The damage is the seam and nothing
+    else, so the repair is a force-field minimization that lets the new atoms move to meet
+    the scaffold and does not let the scaffold move at all.
+
+    The protein has to be in the energy function. A first version built MMFF on the ligand
+    alone and fixed the kept atoms there; intramolecular geometry came out perfect and the
+    newly grown part folded straight into the pocket wall -- ligand-protein minimum
+    distance fell from a median 2.59 A to 1.52 A (worst 0.50 A), 25 of 30 ended under
+    2.0 A, and PoseBusters validity collapsed from 10/30 to 1/30. Minimizing the ligand in
+    the combined ligand+pocket system instead, with every pocket atom fixed and
+    ``ignoreInterfragInteractions=False`` so the cross terms are actually evaluated, gives
+    0 of 91 seam-bond outliers, minimum distance median 2.62 A / worst 2.34 A, 0 of 29
+    under 2.0 A, and PoseBusters validity 27/29 -- against 11/30 for the best arm without
+    the pin, at 1.02 s per molecule.
+
+    ``pocket`` comes from `_seam_pocket` and is shared by every molecule in the job;
+    `None` means it could not be built, and then there is nothing trustworthy to relax
+    against, so the pose is returned as it is.
+
+    Only the ligand's own hydrogens are free: kept *heavy* atoms are fixed points, kept
+    hydrogens are not, because `final_inpaint` only ever pinned heavy atoms and an H that
+    `ligand_from_mol` has just added has no reference position to preserve.
+
+    Returns `mol` itself, unchanged, whenever the relaxation cannot be trusted: no pocket,
+    no conformer, no kept atoms, an index outside the molecule (which would pin the wrong
+    atoms), nothing left free to move, a ligand prolif cannot read, MMFF typing or
+    sanitization or minimization failing, or any kept atom found to have shifted. A failed
+    repair must never be worse than no repair -- roughly 1 molecule in 30 legitimately
+    fails MMFF typing, and that has to be quiet. The returned molecule is `mol`'s atoms,
+    bonds and properties with new coordinates, hydrogen-free like everything else
+    ``gen_ligs`` carries, so downstream property calculation and PoseBusters see exactly
+    the convention they saw before.
+    """
+    if mol is None:
+        return mol
+    if pocket is None:
+        return mol
+    try:
+        from rdkit.Chem import rdForceFieldHelpers
+
+        from flowr.util.functional import ligand_from_mol
+
+        if mol.GetNumConformers() == 0:
+            return mol
+        n_atoms = mol.GetNumAtoms()
+        kept = sorted({int(i) for i in kept_atoms})
+        if not kept:
+            return mol
+        if kept[0] < 0 or kept[-1] >= n_atoms:
+            # The mask and the molecule disagree about how many atoms there are. Pinning
+            # by index now would freeze whichever atoms happen to sit at those positions,
+            # so do nothing instead of relaxing the wrong part.
+            logger.warning(
+                "[FLOWR] Seam relaxation skipped: pinned index out of range "
+                "(%d kept indices up to %d, molecule has %d atoms)",
+                len(kept),
+                kept[-1],
+                n_atoms,
+            )
+            return mol
+        if len(kept) >= n_atoms:
+            return mol  # everything is pinned; there is no seam to relax
+
+        before = np.asarray(mol.GetConformer().GetPositions())
+
+        # MMFF94s typing is defined for explicit hydrogens, and the pocket carries its
+        # own, so the ligand gets them too. `ligand_from_mol` round-trips through SDF and
+        # `Chem.AddHs`, both of which append rather than reorder, so the first `n_atoms`
+        # indices are still exactly `mol`'s atoms -- asserted below rather than assumed,
+        # because pinning by index is only safe while that holds.
+        lig = ligand_from_mol(mol, add_hydrogens=True)
+        if lig is None:
+            logger.warning("[FLOWR] Seam relaxation skipped: ligand not readable")
+            return mol
+        n_lig = lig.GetNumAtoms()
+        if n_lig < n_atoms:
+            return mol
+        if [a.GetAtomicNum() for a in mol.GetAtoms()] != [
+            lig.GetAtomWithIdx(i).GetAtomicNum() for i in range(n_atoms)
+        ]:
+            logger.warning(
+                "[FLOWR] Seam relaxation skipped: ligand atoms were reordered"
+            )
+            return mol
+
+        # That round trip goes through an SDF, whose coordinate block is fixed at four
+        # decimals, so every heavy atom comes back rounded by up to 5e-5 A. Chemically
+        # that is nothing; against the exact-equality check below it is fatal, because in
+        # production `gen_ligs` carry full-precision model output and the rounding alone
+        # would discard every single repair (measured: "a pinned atom moved (max 4.85e-05
+        # A)" on a molecule nothing had moved). Put the input's own doubles back before
+        # the force field sees them: the fixed points are then bit-identical by
+        # construction and the check below stays a real check on the minimizer.
+        lig_conf = lig.GetConformer()
+        for idx in range(n_atoms):
+            x, y, z = before[idx]
+            lig_conf.SetAtomPosition(
+                idx, Geometry.Point3D(float(x), float(y), float(z))
+            )
+
+        complex_mol = Chem.CombineMols(lig, pocket)
+        Chem.SanitizeMol(complex_mol)
+        props = rdForceFieldHelpers.MMFFGetMoleculeProperties(complex_mol, "MMFF94s")
+        if props is None:
+            logger.warning("[FLOWR] Seam relaxation skipped: no MMFF94s typing")
+            return mol
+        ff = rdForceFieldHelpers.MMFFGetMoleculeForceField(
+            complex_mol,
+            props,
+            # Without this the protein is in the molecule but not in the energy: RDKit
+            # drops every term between disconnected fragments, which is exactly the
+            # ligand-protein interaction this repair exists to respect.
+            ignoreInterfragInteractions=False,
+        )
+        if ff is None:
+            logger.warning("[FLOWR] Seam relaxation skipped: no MMFF force field")
+            return mol
+        kept_set = set(kept)
+        for atom in complex_mol.GetAtoms():
+            idx = atom.GetIdx()
+            if idx >= n_lig:
+                ff.AddFixedPoint(idx)  # the pocket is rigid
+            elif idx in kept_set and atom.GetAtomicNum() != 1:
+                ff.AddFixedPoint(idx)  # the kept scaffold is rigid
+        ff.Initialize()
+        ff.Minimize(maxIts=max_iters)
+
+        after = np.asarray(complex_mol.GetConformer().GetPositions())[:n_atoms]
+        if not np.array_equal(before[kept], after[kept]):
+            # The whole point of `final_inpaint` is bit-identical kept atoms. If the
+            # force field moved one, the repair has destroyed what it was protecting.
+            logger.warning(
+                "[FLOWR] Seam relaxation discarded: a pinned atom moved "
+                "(max %.3g A)",
+                float(np.abs(before[kept] - after[kept]).max()),
+            )
+            return mol
+
+        relaxed = Chem.Mol(mol)
+        conf = relaxed.GetConformer()
+        for idx in range(n_atoms):
+            x, y, z = after[idx]
+            conf.SetAtomPosition(
+                idx, Geometry.Point3D(float(x), float(y), float(z))
+            )
+        return Chem.RemoveHs(relaxed)
+    except Exception as exc:
+        logger.warning("[FLOWR] Seam relaxation failed (%s); keeping the raw pose", exc)
+        return mol
+
+
 @dataclass
 class _GenerationConfig:
     """Bundled configuration for _run_flowr_generation."""
@@ -2013,6 +2743,26 @@ def _run_flowr_generation(  # NOSONAR
                 )
                 original_ref_mol = None
 
+    # The generator's mask and the post-hoc substructure filter have to agree. With a
+    # hand-picked selection the interpolant took `fixed_atoms` as custom_replace_indices
+    # and threw the auto-derived mask away, so letting the filter re-derive that mask
+    # would make it demand the part the user asked to be replaced -- 0% match rate. Hand
+    # it the complement, on the interpolant's own atom numbering (the ligand after
+    # remove_hs, which is also what `_generate_ligs` and `original_ref_mol` carry).
+    _filter_fixed_atoms = (
+        _atoms_held_fixed(fixed_atoms, system.ligand.seq_length)
+        if _user_overrides_mask
+        else None
+    )
+
+    # The seam only exists where the final corrector prediction is pinned back to the
+    # prior, which is narrower than "an inpainting mode is selected": see
+    # `_seam_repair_applies`, which reads the same `model.inpainting_mode_inf` the pin
+    # itself tests. De novo has no kept part, and with the pin off the kept atoms are
+    # already in the model's own frame, so the bridging bond is whatever the model
+    # predicted.
+    _relax_seam = _seam_repair_applies(args, model)
+
     # Capture stdout AND stderr to detect library warnings.
     # stdout captures Python print() messages from the FLOWR library;
     # stderr captures RDKit C++ messages (e.g. "Can't kekulize mol").
@@ -2087,6 +2837,18 @@ def _run_flowr_generation(  # NOSONAR
 
                 _raw_generated += len(gen_ligs_batch)
 
+                if _relax_seam:
+                    # Tag now, while the molecules are still index-aligned with this
+                    # batch's prior; the filters below only drop molecules, so the tag
+                    # travels with each survivor to post-processing. `lig_mask` carries
+                    # the per-row ligand length the mask describes, so a molecule the
+                    # NOATOM removal renumbered is left untagged instead of mis-pinned.
+                    _tag_seam_fixed_atoms(
+                        gen_ligs_batch,
+                        prior.get("fragment_mask"),
+                        prior.get("lig_mask"),
+                    )
+
                 if filter_valid_unique:
                     gen_ligs_batch = smolRD.sanitize_list(
                         gen_ligs_batch,
@@ -2120,6 +2882,7 @@ def _run_flowr_generation(  # NOSONAR
                                         interpolant, "ring_system_index", 0
                                     ),
                                     canonicalize_conformer=args.canonicalize_conformer,
+                                    fixed_atom_indices=_filter_fixed_atoms,
                                 )
                                 filtered = True
                             except Exception as exc:
@@ -2141,6 +2904,7 @@ def _run_flowr_generation(  # NOSONAR
                                         interpolant, "ring_system_index", 0
                                     ),
                                     canonicalize_conformer=args.canonicalize_conformer,
+                                    fixed_atom_indices=_filter_fixed_atoms,
                                 )
                                 filtered = True
                             except Exception as exc:
@@ -2246,6 +3010,10 @@ def _run_flowr_generation(  # NOSONAR
             "metrics": ["No batches were processed \u2014 check input files."],
             "used_optimization": False,
             "prior_cloud": None,
+            # Spelled out even though it is always None here: every caller reads
+            # this dict by key, and an early return that quietly drops one leaves
+            # a KeyError waiting for whoever switches to [] access.
+            "ref_pred_affinity": None,
         }
 
     if len(all_gen_ligs) == 0:
@@ -2318,6 +3086,53 @@ def _run_flowr_generation(  # NOSONAR
 
     job["progress"] = 92
     _raise_if_cancelled(job, "post-processing")
+
+    # ── Post-processing: seam relaxation ──
+    # Repair the kept<->new junction `final_inpaint` leaves behind, before anything else
+    # touches the geometry. Deliberately independent of `optimize_gen_ligs` /
+    # `optimize_gen_ligs_hs`: those are the user's choice and let the whole ligand move,
+    # this one is always-on damage control for a pin the worker applies without asking and
+    # holds every kept atom rigid, so the guarantee `final_inpaint` exists to provide
+    # survives. Like those, and unlike the first version of this repair, it minimizes with
+    # the protein in the energy function -- see `_relax_seam_around_fixed_atoms`.
+    if _relax_seam and gen_ligs:
+        _seam_relaxed = 0
+        _seam_eligible = 0
+        _relaxed_ligs = []
+        # One pocket for the whole job, built lazily on the first molecule that actually
+        # needs relaxing. A job that repairs nothing never enters `_seam_pocket` and so
+        # never pays the ~0.7 s build. The residue selection only needs *a* ligand at the
+        # site, and all samples occupy the same one, so the uploaded reference is
+        # preferred -- it is a known-sane molecule, where a pathological first sample
+        # could fail to read and disable the repair for the whole job.
+        _seam_pocket_cache: Dict[str, Any] = {}
+        for lig in gen_ligs:
+            kept = _seam_fixed_atoms(lig)
+            if not kept:
+                _relaxed_ligs.append(lig)
+                continue
+            _seam_eligible += 1
+            pocket = _seam_pocket(
+                _seam_pocket_cache,
+                job.get("protein_path"),
+                original_ref_mol if original_ref_mol is not None else lig,
+            )
+            repaired = _relax_seam_around_fixed_atoms(lig, kept, pocket)
+            if repaired is not lig:
+                _seam_relaxed += 1
+            _relaxed_ligs.append(repaired)
+        gen_ligs = _relaxed_ligs
+        if _seam_eligible:
+            logger.info(
+                "[FLOWR] Seam relaxation: %d/%d molecules relaxed in the pocket "
+                "around their pinned atoms",
+                _seam_relaxed,
+                _seam_eligible,
+            )
+            metrics_log.append(
+                f"Seam relaxation: {_seam_relaxed}/{_seam_eligible} relaxed "
+                "(pinned atoms unchanged)"
+            )
 
     # ── Post-processing: protonation & optimization ──
     all_gen_ligs_final = gen_ligs
@@ -2490,12 +3305,78 @@ def _run_flowr_generation(  # NOSONAR
                 "[FLOWR] Prior cloud computation failed (non-critical): %s", exc
             )
 
+    # ── The reference ligand's predicted affinity ──
+    # LAST, and deliberately so, on three counts:
+    #   * the molecules are the product and the reference number is an extra, so
+    #     a failure here reports through metrics_log instead of failing the run.
+    #     The two exceptions are a cancellation and an OOM, which are re-raised:
+    #     see the handler below for why neither may be downgraded to a note;
+    #   * predict_affinity_batch() calls L.seed_everything(), so running it
+    #     BEFORE sampling would move the generator's RNG and change which
+    #     molecules come out. After sampling, the generated set is bit-for-bit
+    #     what it would have been without this feature;
+    #   * it is cheap next to the run it follows -- two forward passes against
+    #     integration_steps (100 by default) x n_batches -- and the measured
+    #     wall time is appended to the metrics panel so the cost is visible in
+    #     every run rather than being asserted here.
+    job["progress"] = 97
+    ref_pred_affinity = None
+    _ref_aff_t0 = time.time()
+    try:
+        ref_pred_affinity = _predict_reference_affinity(
+            job,
+            config,
+            model,
+            hparams,
+            vocab,
+            vocab_charges,
+            vocab_hybridization,
+            vocab_aromatic,
+        )
+    except (_JobCancelled, GenerationCancelled):
+        # NOT swallowed. The user pressed Cancel; turning that into "Reference
+        # affinity not predicted: <cancel message>" on a job reported as
+        # completed is the opposite of what they asked for. _generation_worker
+        # catches these two by name and marks the job cancelled.
+        raise
+    except Exception as exc:
+        if "CUDA out of memory" in str(exc) or "OutOfMemoryError" in str(exc):
+            # Also not swallowed. An OOM at 97% means the GPU is already over
+            # budget, so the molecules behind it are not safe to keep serving as
+            # a success; and _generation_worker rewrites this one message into
+            # the actionable "reduce batch size!", which a detail string buried
+            # in the reference card would never reach.
+            raise
+        # Everything else is blanket on purpose: a round of molecules that
+        # finished must not be thrown away because the extra number beside them
+        # could not be computed. The reason is carried to the user, not just
+        # logged.
+        logger.warning(
+            "[FLOWR] Reference affinity prediction failed (non-critical): %s", exc
+        )
+        ref_pred_affinity = {"status": "failed", "values": None, "detail": str(exc)}
+
+    if ref_pred_affinity is not None:
+        if ref_pred_affinity["status"] == "ok":
+            _shown = "  ".join(
+                f"{_AFFINITY_LABELS.get(k, k)} {v:.2f}"
+                for k, v in ref_pred_affinity["values"].items()
+            )
+            metrics_log.append(
+                f"Reference affinity (predicted, {round(time.time() - _ref_aff_t0, 2)}s): {_shown}"
+            )
+        else:
+            metrics_log.append(
+                f"Reference affinity not predicted: {ref_pred_affinity['detail']}"
+            )
+
     return {
         "results": results,
         "metrics": metrics_log,
         "used_optimization": used_optimization,
         "prior_cloud": prior_cloud,
         "warnings": _gen_warnings,
+        "ref_pred_affinity": ref_pred_affinity,
     }
 
 
@@ -2961,6 +3842,16 @@ def _run_flowr_generation_mol(  # NOSONAR
                 )
                 original_ref_mol = None
 
+    # Same agreement as the SBDD path: with a hand-picked selection the filter must
+    # check the mask the interpolant actually used, not re-derive the auto one.
+    # `original_ref_mol` is the only reference this path matches against, so its own
+    # atom count is the numbering to invert the selection over.
+    _filter_fixed_atoms = (
+        _atoms_held_fixed(fixed_atoms, original_ref_mol.GetNumAtoms())
+        if _user_overrides_mask and original_ref_mol is not None
+        else None
+    )
+
     # ── Compute reference ligand COM for coordinate shift-back ──
     # The LBDD model operates in zero-COM space (GeometricInterpolant
     # centres molecules at origin).  Generated coordinates therefore
@@ -3113,6 +4004,7 @@ def _run_flowr_generation_mol(  # NOSONAR
                                     interpolant, "ring_system_index", 0
                                 ),
                                 canonicalize_conformer=args.canonicalize_conformer,
+                                fixed_atom_indices=_filter_fixed_atoms,
                             )
                         except Exception as exc:
                             logger.warning(
@@ -3683,6 +4575,9 @@ def _generation_worker(job_id: str, req: dict):  # NOSONAR
             used_optimization=gen_out.get("used_optimization", False),
             prior_cloud=gen_out.get("prior_cloud"),
             warnings=gen_out.get("warnings", []),
+            # None for LBDD (no pocket, so no affinity head to run) and for
+            # de novo / pocket-only (no reference ligand).
+            ref_pred_affinity=gen_out.get("ref_pred_affinity"),
         )
 
     except _HealthCheckFailed as exc:
@@ -4100,6 +4995,7 @@ async def get_job(job_id: str):
             used_optimization=job.get("used_optimization", False),
             prior_cloud=job.get("prior_cloud"),
             warnings=job.get("warnings", []),
+            ref_pred_affinity=job.get("ref_pred_affinity"),
         )
     return resp
 

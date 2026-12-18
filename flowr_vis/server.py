@@ -550,6 +550,38 @@ def _invalidate_viz_caches(job: dict):
         del job[k]
 
 
+def _drop_ref_pred_affinity(job: dict):
+    """Forget the reference ligand's predicted affinity.
+
+    The value is only ever true for one (reference molecule, checkpoint) pair:
+    it is the model's own prediction for the ligand the pocket was cut around.
+    So every endpoint that repoints ``ligand_path`` at a different molecule
+    (/upload/ligand, /set-reference, /select-conformer) or changes which
+    checkpoint will run (/swap-checkpoint, a finished finetune) drops it here,
+    and the next Generate puts a fresh one back.
+
+    /ligand-remove-hs and /ligand-add-hs deliberately do NOT call this: they
+    return a re-rendered SDF for the viewer and never touch ``ligand_path``, so
+    the file the model would score is unchanged.
+
+    app.js mirrors this on its own copy; see _refPredAffinity() there for why it
+    needs one at all (the card has to render without a round trip).
+    """
+    job.pop("ref_pred_affinity", None)
+    # Popping alone was not enough. A generation already in flight was handed the
+    # PREVIOUS reference (or will run on the previous checkpoint), and its reply
+    # lands minutes later in _poll_worker_loop, which wrote the number straight
+    # back over the hole just made here. So each invalidation also bumps a
+    # counter; _proxy_generation snapshots it at submit time and the poll loop
+    # discards a reference affinity whose snapshot no longer matches.
+    #
+    # A counter rather than comparing ``ligand_path``: /set-reference and
+    # /select-conformer rewrite the SAME filename in place
+    # (_REF_LIGAND_FILENAME), so the path is identical across a change of
+    # molecule and would compare equal.
+    job["ref_pred_epoch"] = job.get("ref_pred_epoch", 0) + 1
+
+
 # ── Job TTL cleanup ──
 _JOB_TTL_SECONDS = 3600  # 1 hour
 
@@ -926,6 +958,20 @@ async def restore_session(request: Request):
         except Exception:
             pass
 
+    # ── The reference's PREDICTED affinity ──
+    # The page is the only reader of this one (it draws the card without a round
+    # trip, so it holds its own copy and carries it in the payload), but the job
+    # rebuilt here is the same dict /job/{id} answers from, so it is stored too
+    # rather than left to disagree with the screen. Nothing re-derives it: it
+    # takes a GPU forward pass, and the next Generate produces a fresh one.
+    # A dict, or nothing — a string or a number there is not a prediction.
+    ref_pred_affinity = (
+        ligand["refPredAffinity"]
+        if isinstance(ligand.get("refPredAffinity"), dict)
+        and ligand["refPredAffinity"]
+        else None
+    )
+
     # ── Restore original ligand state (for undo-reference, chemical-space) ──
     orig_lig = _session_block(session, "originalLigand")
     orig_sdf = _session_text(orig_lig, "sdf_data")
@@ -994,6 +1040,7 @@ async def restore_session(request: Request):
         "results": latest_results,
         "generated_history": generated_history,
         "ref_affinity": ref_affinity,
+        "ref_pred_affinity": ref_pred_affinity,
         "denovo_no_ligand": not ligand_path
         and (
             settings.get("pocketOnlyMode", False)
@@ -1897,8 +1944,18 @@ def _build_base_worker_payload(
     }
 
 
-def _poll_worker_loop(job: dict, job_id: str, worker_url: str):
-    """Poll worker until job completes, fails, is cancelled, or times out."""
+def _poll_worker_loop(
+    job: dict, job_id: str, worker_url: str, ref_pred_epoch: Optional[int] = None
+):
+    """Poll worker until job completes, fails, is cancelled, or times out.
+
+    ``ref_pred_epoch`` is ``job["ref_pred_epoch"]`` as it stood when /generate was
+    submitted. The worker scores the reference the server held at that moment, so
+    if the counter has moved on by the time the reply arrives, the reference or
+    the checkpoint has changed under the run and the number it carries is for a
+    molecule or a model nobody is looking at any more. See
+    _drop_ref_pred_affinity().
+    """
 
     def _is_cancelled():
         return bool(job.get("cancel_requested_at") or job.get("cancelled"))
@@ -1932,6 +1989,19 @@ def _poll_worker_loop(job: dict, job_id: str, worker_url: str):
                     used_optimization=worker_data.get("used_optimization", False),
                     prior_cloud=worker_data.get("prior_cloud"),
                     warnings=worker_data.get("warnings", []),
+                    # The reference ligand's PREDICTED affinity, scored by the
+                    # worker with the same checkpoint in the same run as the
+                    # molecules above. Relayed verbatim and not interpreted
+                    # here: the page is the only reader, and it keeps the value
+                    # on state.ligandData next to the experimental one so that
+                    # replacing the reference drops both together. See the
+                    # comment on _refPredAffinity() in app.js.
+                    ref_pred_affinity=(
+                        worker_data.get("ref_pred_affinity")
+                        if ref_pred_epoch is None
+                        or job.get("ref_pred_epoch", 0) == ref_pred_epoch
+                        else None
+                    ),
                 )
                 _accumulate_generated_history(job, worker_data.get("results", []))
                 _invalidate_viz_caches(job)
@@ -1959,11 +2029,26 @@ def _poll_worker_loop(job: dict, job_id: str, worker_url: str):
                 job["status"] = "generating"
 
     if job.get("status") not in ("completed", "failed", "cancelled"):
-        job.update(
-            status="failed",
-            progress=0,
-            error=f"Generation timed out after {generation_timeout}s",
-        )
+        # Stop watching AND stop the run. Giving up on the poll without telling
+        # the worker leaves a job nobody will ever read holding the worker's
+        # single generation semaphore until it finishes on its own, so the next
+        # job the user starts waits behind a dead run and times out in its turn
+        # — two unexplained failures in a row from one overrun. The worker only
+        # looks for cancellation between sampling batches, so it stops shortly
+        # after this rather than at once; the semaphore is released in its
+        # `finally`, which is what the next job is really waiting for.
+        #
+        # Terminal status FIRST, cancel second. The cancel POST waits up to five
+        # seconds for the worker, and GET /job reads this dict live: with the
+        # cancel first, the page went on saying "generating" for that whole
+        # window — past a deadline that has already passed, for a run that is
+        # being torn down. The suffix stays conditional on the cancel actually
+        # being accepted, so it is appended afterwards; the page must never
+        # claim a stop that did not happen.
+        error = f"Generation timed out after {generation_timeout}s"
+        job.update(status="failed", progress=0, error=error)
+        if _cancel_worker_job(job_id, worker_url):
+            job["error"] = error + ". The run has been asked to stop."
 
 
 def _proxy_generation(job_id: str, req: dict):  # NOSONAR
@@ -1986,6 +2071,16 @@ def _proxy_generation(job_id: str, req: dict):  # NOSONAR
     job["status"] = "allocating_gpu" if WORKER_MODE == "slurm" else "starting"
     job["progress"] = 1
     did_increment = False
+    # Bound before the try so the failure path below can reach the worker even
+    # when the exception came from _ensure_worker_running() itself.
+    worker_url = None
+    # The id the WORKER will know this run by, recorded for POST /cancel. Set
+    # here rather than beside the two /generate posts below because it is the
+    # server's own job id either way, and setting it this early narrows the
+    # window in which /cancel would forward a stale id left behind by an earlier
+    # AL round (registered as "al_{job_id}_r{n}", a different id entirely) to
+    # the handful of statements above it.
+    job["worker_job_id"] = job_id
 
     try:
         # 1. Ensure the worker is running (submits SLURM in slurm mode)
@@ -2007,6 +2102,11 @@ def _proxy_generation(job_id: str, req: dict):  # NOSONAR
         if job.get("ligand_path"):
             ligand_url = _worker_file_url(job_id, Path(job["ligand_path"]).name)
             ligand_filename = Path(job["ligand_path"]).name
+
+        # Taken HERE, beside the ligand URL the worker is about to be given: this
+        # is the reference the run will score, and any later change to it bumps
+        # the counter. _poll_worker_loop compares before storing the result.
+        _ref_epoch = job.get("ref_pred_epoch", 0)
 
         num_heavy_atoms = req.get("num_heavy_atoms") or job.get("num_heavy_atoms")
 
@@ -2047,7 +2147,7 @@ def _proxy_generation(job_id: str, req: dict):  # NOSONAR
                 job["status"] = "starting"
                 job["progress"] = 10
 
-            _poll_worker_loop(job, job_id, worker_url)
+            _poll_worker_loop(job, job_id, worker_url, ref_pred_epoch=_ref_epoch)
 
         else:
             # ── SBDD branch ──
@@ -2090,14 +2190,47 @@ def _proxy_generation(job_id: str, req: dict):  # NOSONAR
                 job["status"] = "starting"
                 job["progress"] = 10
 
-            _poll_worker_loop(job, job_id, worker_url)
+            _poll_worker_loop(job, job_id, worker_url, ref_pred_epoch=_ref_epoch)
 
     except Exception as exc:
         logger.exception("Generation proxy failed for job %s", job_id)
         err_msg = str(exc)
         if "CUDA out of memory" in err_msg or "OutOfMemoryError" in err_msg:
             err_msg = "CUDA out of memory \u2013 reduce batch size!"
+        # Failed status before the cancel, for the same reason as the timeout
+        # branch above: the cancel POST blocks for up to five seconds and the
+        # page is reading this dict the whole time.
         job.update(status="failed", progress=0, error=err_msg)
+        # The worker may well be generating right now: POST /generate returns as
+        # soon as the worker has started its thread, so a read timeout on that
+        # call, or anything thrown after it, leaves a run going that nothing
+        # will ever poll — the same held semaphore as the timeout above. When
+        # the failure happened before /generate was sent there is no such job
+        # and the worker answers 404, which costs nothing. The result is not
+        # read: the user is being told why the job failed, and that reason must
+        # not change because a cancel did or did not get through.
+        #
+        # EXCEPT when the worker refused with 409. A 409 means the worker still
+        # has an UNFINISHED run registered under this job id (its own guard
+        # covers queued/loading_model/generating) and refused to start a second
+        # one — so this submit started nothing, and there is nothing of its own
+        # for this handler to tear down. What the id names is the other run, and
+        # since the worker registers a generation under the SERVER's job id, a
+        # cancel from here cannot say "the submit that was refused" rather than
+        # "the run that refused it".
+        #
+        # Now that the /generate route refuses a busy job up front, the
+        # disagreement that gets here is one where the server-side status is NOT
+        # busy while the worker's run is still alive: most often a run the
+        # server already timed out or cancelled (the worker only notices a
+        # cancel between sampling batches) and, in the gaps the status field
+        # cannot represent, a second page's live generation. Cancelling the
+        # first is pointless — it has already been asked to stop — and
+        # cancelling the second kills a user's generation mid-load, so the
+        # cancel is skipped either way and the user is simply told the submit
+        # was refused.
+        if not _worker_refused_as_busy(exc):
+            _cancel_worker_job(job_id, worker_url)
 
     finally:
         # 5. Decrement active job count; release only when no jobs remain
@@ -2122,6 +2255,47 @@ def _poll_worker_job(job_id: str, worker_url: str = None) -> Optional[Dict[str, 
         return resp.json()
     except Exception:
         return None
+
+
+def _worker_refused_as_busy(exc: Exception) -> bool:
+    """True when the worker answered 409 "already in progress" to a submit.
+
+    The one failure that must NOT be followed by a cancel. A 409 means the
+    worker already has an unfinished run under this job id and refused to start
+    a second one, so the submit that failed started nothing and left no run
+    behind to free. The run the id DOES name belongs to someone else — another
+    thread's live generation, or one the server has already asked to stop —
+    and this call site cannot tell which, so it cancels neither.
+
+    Read off the exception rather than the response because that is the only
+    thing the failure paths have in common: `resp.raise_for_status()` raises
+    with the response attached, and anything with no response at all (a read
+    timeout, a connection error, a RuntimeError raised later) correctly
+    answers False and so is still cancelled.
+    """
+    resp = getattr(exc, "response", None)
+    return getattr(resp, "status_code", None) == 409
+
+
+def _cancel_worker_job(worker_job_id: str, worker_url: str = None) -> bool:
+    """Ask the worker to stop a job. True only if the worker took the request.
+
+    Best-effort on purpose. Every caller is on a path that is already about to
+    tell the user the run failed, so a cancel that does not get through must
+    never replace or colour that message — it only means the caller cannot
+    claim the run was stopped.
+
+    ``worker_job_id`` is the id the WORKER knows the job by, which is not
+    always the server's job id: an active-learning round is submitted under a
+    per-round id of its own. Pass the id that was actually sent.
+    """
+    try:
+        url = worker_url or _get_worker_url()
+        resp = http_requests.post(f"{url}/cancel/{worker_job_id}", timeout=5)
+        return getattr(resp, "status_code", None) == 200
+    except Exception:
+        logger.debug("Failed to cancel worker job %s", worker_job_id, exc_info=True)
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -2441,6 +2615,7 @@ async def swap_checkpoint(job_id: str, body: SwapCheckpointRequest, request: Req
     job["ckpt_path"] = str(p)
     job.pop("finetuned_ckpt_path", None)
     job.pop("finetuned_ckpt_url", None)
+    _drop_ref_pred_affinity(job)
     _set_user_setting(user, "ckpt_path", str(p))
 
     logger.info("[swap-checkpoint] user=%s swapped to %s", user, p)
@@ -2694,6 +2869,7 @@ async def upload_ligand(job_id: str, request: Request, file: UploadFile = File(.
         status="ligand_uploaded",
         ref_affinity=ref_affinity,
     )
+    _drop_ref_pred_affinity(job)
     job.setdefault("ckpt_path", _get_user_setting(request.state.user, "ckpt_path"))
     job.setdefault("workflow_type", "sbdd")
 
@@ -2900,6 +3076,7 @@ async def set_reference(job_id: str, req: SetReferenceRequest, request: Request)
             del job[key]
     job.pop("propspace_cache", None)
     job.pop("affinity_dist_cache", None)
+    _drop_ref_pred_affinity(job)
 
     job.update(
         ligand_path=str(save_path),
@@ -3278,6 +3455,7 @@ async def select_conformer(job_id: str, body: SelectConformerRequest, request: R
         status="ligand_uploaded",
         selected_conformer_idx=body.conformer_idx,
     )
+    _drop_ref_pred_affinity(job)
 
     return {
         "job_id": job_id,
@@ -3863,8 +4041,36 @@ async def generate(request: Request, gen_req: GenerationRequest):  # NOSONAR
             f"Invalid gen_mode '{gen_req.gen_mode}'. "
             f"Must be one of: {', '.join(sorted(_VALID_GEN_MODES))}",
         )
-    if job.get("status") in ("generating", "allocating_gpu", "starting"):
-        raise HTTPException(409, "Generation already in progress for this job.")
+    # One list, not two. This guard used to name three of the six statuses in
+    # _BUSY_JOB_STATUSES, and the missing one that mattered was "loading_model":
+    # a cold checkpoint load takes minutes, so a second Generate arriving during
+    # it sailed past this guard, reached the worker — whose own busy set DOES
+    # include loading_model — and came back 409. That 409 then ran the failure
+    # path in _proxy_generation(), which cancelled the worker job under this
+    # job's id and so killed the FIRST thread's healthy run mid-load.
+    #
+    # The whole frozenset is reused rather than loading_model alone, deliberately:
+    #   * "queued" is never written to a server-side job status (only read off
+    #     the worker's reply), so it adds nothing and costs nothing;
+    #   * "finetuning" IS new behaviour, and is wanted. The worker shares one
+    #     semaphore between finetuning and generation, so a generation submitted
+    #     mid-finetune does not run: it sits in the worker's queue and this job's
+    #     single `status` field is then clobbered by the generation thread,
+    #     losing the finetune's progress on the page. Refusing up front is both
+    #     safer and what the UI already implies — #al-progress-modal is a
+    #     position:fixed, inset:0 overlay over the whole page while a finetune
+    #     runs, so the Generate button is not reachable and no ordinary user can
+    #     hit this. It closes the second-tab / stale-page / scripted-client path.
+    # The message is split because a user told "generation already in progress"
+    # while a finetune is running would go looking for a generation there isn't.
+    busy_status = job.get("status")
+    if busy_status in _BUSY_JOB_STATUSES:
+        raise HTTPException(
+            409,
+            "This job is finetuning; generation cannot start until it finishes."
+            if busy_status == "finetuning"
+            else "Generation already in progress for this job.",
+        )
 
     # Clear stale error/warnings from any previous generation attempt
     job.pop("error", None)
@@ -3878,6 +4084,13 @@ async def generate(request: Request, gen_req: GenerationRequest):  # NOSONAR
     job.pop("elapsed_time", None)
     job.pop("mode", None)
     job.pop("used_optimization", None)
+    # And the cancel flags. POST /cancel writes both of these and nothing has
+    # ever cleared them, so without this the next run starts already marked as
+    # cancelled: _poll_worker_loop() reads them on every poll, and on the
+    # worker's "completed" it overwrites this job with status "cancelled" and
+    # throws the results away.
+    job.pop("cancelled", None)
+    job.pop("cancel_requested_at", None)
     job["progress"] = 0
 
     # Store gen settings in job for summary
@@ -3961,17 +4174,45 @@ async def cancel_job(job_id: str, request: Request):
     job["status"] = "cancelled"
     job["error"] = _ERR_CANCELLED
 
-    # Forward cancellation to the worker (best-effort)
-    # For AL jobs the worker uses al_{job_id} as the job key
-    is_al = job.get("al_indices") is not None
-    worker_job_id = f"al_{job_id}" if is_al else job_id
-    try:
-        worker_url = _get_worker_url()
-        await asyncio.to_thread(
-            http_requests.post, f"{worker_url}/cancel/{worker_job_id}", timeout=5
-        )
-    except Exception:
-        logger.debug("Failed to forward cancellation to worker", exc_info=True)
+    # Forward cancellation to the worker (best-effort), under the id the WORKER
+    # knows the live run by — written by whichever proxy thread submitted it.
+    #
+    # It used to be guessed here instead, and the guess was wrong twice over.
+    # It built "al_{job_id}", but an AL round is submitted per-round as
+    # "al_{job_id}_r{n}", so no worker job has ever been called "al_{job_id}";
+    # and it chose between the two on `job["al_indices"] is not None`, which is
+    # set when a finetune starts and never cleared, so from the first finetune
+    # onwards EVERY cancel on that job — generations included — was misrouted.
+    # Both ways the worker answered 404, the run carried on holding the single
+    # generation semaphore, the page said "cancelled", and the user's next
+    # Generate was refused for a reason that named nothing they could act on.
+    # This sits in the middle of the active-learning loop.
+    #
+    # What a missing id means is not the same on the two paths, and on neither
+    # of them does a recorded id promise the worker has the run:
+    #
+    #   * Generation records it as one of _proxy_generation()'s first
+    #     statements, BEFORE the GPU allocation and before the submit, so a
+    #     recorded id only says a generation thread got that far. A missing one
+    #     covers just the few statements between POST /generate starting that
+    #     thread and that line — plus a job that has never generated at all.
+    #   * Active learning pops the key on entry and writes the per-round id only
+    #     once the round's inputs have been assembled, immediately before the
+    #     POST, so there a missing id really does mean no round is live.
+    #
+    # The forward is best-effort either way: the worker answers 404 for an id it
+    # has no job for, which costs nothing, and with no id there is nothing to
+    # send. The job is marked cancelled locally exactly as before — inventing an
+    # error here would only tell the user about a worker they never reached.
+    worker_job_id = job.get("worker_job_id")
+    if worker_job_id:
+        try:
+            worker_url = _get_worker_url()
+            await asyncio.to_thread(
+                http_requests.post, f"{worker_url}/cancel/{worker_job_id}", timeout=5
+            )
+        except Exception:
+            logger.debug("Failed to forward cancellation to worker", exc_info=True)
 
     return {"job_id": job_id, "status": "cancelled"}
 
@@ -3992,6 +4233,11 @@ async def clear_history(job_id: str, request: Request):
     job.pop("iteration_idx", None)
     job.pop("results", None)
     job.pop("results_full", None)
+    # The prediction is still true of the reference and the current checkpoint,
+    # but it is stamped with the round it was computed in and every round has
+    # just been deleted. A number labelled "round 3" beside an empty history is
+    # worse than no number; the next Generate puts a fresh one back.
+    _drop_ref_pred_affinity(job)
     _invalidate_viz_caches(job)
     # Clear original ligand tracking (reset on full clear)
     for _k in list(job):  # NOSONAR
@@ -4024,6 +4270,7 @@ async def get_job(job_id: str, request: Request):
             used_optimization=job.get("used_optimization", False),
             prior_cloud=job.get("prior_cloud"),
             warnings=job.get("warnings", []),
+            ref_pred_affinity=job.get("ref_pred_affinity"),
         )
     return resp
 
@@ -4050,6 +4297,23 @@ def _proxy_active_learning(job_id: str, req: dict):  # NOSONAR
     job["status"] = "allocating_gpu" if WORKER_MODE == "slurm" else "finetuning"
     job["progress"] = 1
     did_increment = False
+    # Bound before the try so the failure path below can reach the worker even
+    # when the exception came from _ensure_worker_running() itself — the same
+    # shape as _proxy_generation(). `al_job_id` is the one the worker knows this
+    # round by and is only built once the round's inputs have been assembled, so
+    # None here means "nothing was ever submitted, there is nothing to cancel".
+    worker_url = None
+    al_job_id = None
+    # Set by the timeout branch so the exception handler does not send a second
+    # cancel for the run it has already asked to stop (the timeout branch raises
+    # into that handler).
+    worker_cancel_sent = False
+
+    # A cancel must not be forwarded to the PREVIOUS round's worker id while
+    # this one is still being assembled. That record is finished, so the worker
+    # would answer 200 to a cancel for a run that already ended and the user
+    # would be told the stop got through.
+    job.pop("worker_job_id", None)
 
     try:
         worker_url = _ensure_worker_running(job)
@@ -4132,6 +4396,11 @@ def _proxy_active_learning(job_id: str, req: dict):  # NOSONAR
         # refuse the second), so this counter has a single writer.
         job["al_rounds_started"] = job.get("al_rounds_started", 0) + 1
         al_job_id = f"al_{job_id}_r{job['al_rounds_started']}"
+        # The id POST /cancel must forward under. It used to guess "al_{job_id}"
+        # from the presence of job["al_indices"], which names no worker job at
+        # all now that rounds are submitted per-round; recording the real id at
+        # the submit site is the only way the two cannot drift.
+        job["worker_job_id"] = al_job_id
 
         worker_payload = {
             "job_id": al_job_id,
@@ -4239,17 +4508,74 @@ def _proxy_active_learning(job_id: str, req: dict):  # NOSONAR
                     al_n_ligands=w_data.get("n_ligands", 0),
                     al_status_message="LoRA finetuning complete!",
                 )
+                # A finetune is a new model, so the reference's predicted
+                # affinity was produced by one the user is no longer running.
+                _drop_ref_pred_affinity(job)
                 break
             elif w_status == "failed":
                 raise RuntimeError(
                     w_data.get("error", "Active learning finetuning failed on worker.")
                 )
         else:
-            raise RuntimeError("Active learning finetuning timed out.")
+            # Same hole as the generation timeout, same cost: finetuning takes
+            # the very same worker semaphore, so a finetune we have stopped
+            # watching blocks every later run on that worker until it ends by
+            # itself. Cancelled under the per-round id the worker was given
+            # above, not under "al_{job_id}".
+            #
+            # Terminal status FIRST, cancel second, as in the generation
+            # timeout: the cancel POST blocks for up to five seconds and the AL
+            # progress modal is polling this dict, so with the cancel first the
+            # page went on reporting a finetune in progress well past its own
+            # deadline. The suffix is still conditional on the worker accepting
+            # the cancel — the message the handler below stores is built from
+            # the same `stopped`.
+            timeout_msg = "Active learning finetuning timed out."
+            job.update(status="failed", progress=0, error=timeout_msg)
+            stopped = _cancel_worker_job(al_job_id, worker_url)
+            worker_cancel_sent = True
+            raise RuntimeError(
+                timeout_msg
+                + (" The run has been asked to stop." if stopped else "")
+            )
+
+        # Defence in depth, reached only by a `break` out of the loop above: the
+        # other two ways out both raise into the handler below (the worker's
+        # "failed", and the timeout branch of the `else`). Of the two breaks only
+        # "completed" writes a status of its own; the cancel break relies
+        # entirely on POST /cancel having already written "cancelled". Anything
+        # that reaches that break without it — a cancel flag set from somewhere
+        # else, a break added later — would leave this job "finetuning" for ever,
+        # and "finetuning" is refused by BOTH /generate and /active-learning, so
+        # the user would be told to wait for a finetune that stopped long ago,
+        # with nothing in the UI able to clear it. Guarded on the status so a
+        # terminal one that is already correct is never overwritten.
+        if job.get("status") not in ("completed", "failed", "cancelled"):
+            job.update(status="cancelled", error=_ERR_CANCELLED)
 
     except Exception as exc:
         logger.exception("Active learning proxy failed for job %s", job_id)
         job.update(status="failed", progress=0, error=str(exc))
+        # Generation's failure path got this and AL's did not, though a finetune
+        # takes the very same single worker semaphore: a read timeout on POST
+        # /active-learning, the RuntimeError raised above when the worker
+        # reports "failed", or anything thrown during the 600s /al-ckpt
+        # download all leave a finetune running that nothing will ever poll,
+        # and every later run on that worker waits behind it.
+        #
+        # Skipped when the worker refused with 409 — see
+        # _worker_refused_as_busy(): a 409 means the worker already has an
+        # unfinished run under this id and started nothing for us, so there is
+        # nothing of ours to tear down and the run the id does name is not ours
+        # to kill. (Unlike generation, a 409 here is close to unreachable: every
+        # round is submitted under a fresh per-round id the worker has never
+        # seen. It is excluded anyway so the two failure paths read the same.)
+        if (
+            al_job_id is not None
+            and not worker_cancel_sent
+            and not _worker_refused_as_busy(exc)
+        ):
+            _cancel_worker_job(al_job_id, worker_url)
     finally:
         if did_increment:
             with _worker_lock:
@@ -4284,9 +4610,22 @@ async def active_learning(
 
     # Clear stale errors and progress from any previous finetuning run
     job.pop("error", None)
+    # And the cancel flags, for the reason POST /generate clears them: the AL
+    # poll loop breaks on job["cancelled"], so a flag left behind by an earlier
+    # cancel aborts this round on its first iteration, seconds after it was
+    # submitted — leaving an unwatched finetune holding the worker's single GPU
+    # semaphore, which is the exact zombie the cancel-forwarding work removed.
+    job.pop("cancelled", None)
+    job.pop("cancel_requested_at", None)
     job["al_phase"] = "preparing"
     job["al_status_message"] = "Starting LoRA finetuning..."
     job["progress"] = 0
+    # Kept as the record of which ligands this round trained on, for logs and
+    # for anyone reading a job dict. It has had no reader since POST /cancel
+    # stopped using it to guess the worker-side job id — it was never in the
+    # GET /job response, the session-restore payload or the frontend, and it was
+    # never cleared, which is precisely what made that guess misroute every
+    # cancel after the first finetune.
     job["al_indices"] = al_req.indices
 
     req = {

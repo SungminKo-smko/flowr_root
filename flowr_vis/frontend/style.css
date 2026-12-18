@@ -1342,10 +1342,42 @@ body {
     color: var(--ink-2);
 }
 
-/* The reference's experimental value is the gold one. */
+/* The reference card's affinity row can carry TWO numbers — the model's
+   prediction and the SDF's experimental value — so each is grouped and the
+   groups are divided, or "7.12 pIC50 pred. 8.10 pKd exp." runs together as one
+   string of four tokens. The child selector is deliberate: `.rc-aff span` sets
+   the small muted label type and, being a class+element selector, outranks a
+   bare `.rc-aff-item` class, which would then inherit label type for the whole
+   group and shrink the number inside it. */
+.rc-aff > .rc-aff-item {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: baseline;
+    gap: 0 var(--space-1-5);
+    font-size: inherit;
+    color: inherit;
+}
+
+.rc-aff > .rc-aff-item + .rc-aff-item {
+    padding-left: var(--space-2);
+    border-left: 1px solid var(--line);
+}
+
+/* Both of the reference's numbers are the gold one: they describe the same
+   molecule, and which is measured and which is predicted is said in words next
+   to each (`pred.` / `exp.`), not in a second hue that would read as a second
+   subject. */
 .ref-ligand-card .rc-aff b,
 .original-ligand-card .rc-aff b {
     color: var(--reference);
+}
+
+/* ...but not the "\2014" that stands in for a number there is none of. The rule
+   above is a descendant+element selector and so outranks `.rc-aff b.rc-na`,
+   which left the placeholder painted gold as if it were a value. */
+.ref-ligand-card .rc-aff b.rc-na,
+.original-ligand-card .rc-aff b.rc-na {
+    color: var(--ink-2);
 }
 
 #results-panel .rc-props {
@@ -5123,6 +5155,28 @@ button.result-card {
     font-size: var(--text-base);
     color: var(--ink-2);
     font-family: var(--font-data);
+}
+
+/* The predicted line's SECOND block is the comparability caveat rather than
+   data, so it drops the data face and sits a step quieter: it has to be readable
+   without competing with the number it qualifies. */
+.affinity-ref-raw + .affinity-ref-raw {
+    margin-top: var(--space-1);
+    font-family: var(--font);
+    font-size: var(--text-2xs);
+    /* --ink-2, not --ink-3: this is small text, and the codebase's own rule
+       (see the comment on the viewer badge) is that --ink-3 is only safe above
+       WCAG's large-text threshold. */
+    color: var(--ink-2);
+}
+
+/* The banner now carries up to two statements about the reference — the model's
+   prediction and the file's measurement — and they must not run together into
+   one sentence, because the whole point is that they are different quantities. */
+.affinity-ref-line + .affinity-ref-line {
+    margin-top: var(--space-2);
+    padding-top: var(--space-2);
+    border-top: 1px solid var(--line);
 }
 
 /* Ref-affinity badge shown inside ligand info card */

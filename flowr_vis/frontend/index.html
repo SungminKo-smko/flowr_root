@@ -400,6 +400,14 @@
                             title="Hide/show reference ligand">
                             Hide Ligand
                         </button>
+                        <!-- A VIEW filter, and it sits here with the other Hide/Show
+                             controls to say so. The "Remove Hs" buttons in the panes
+                             are a different thing entirely: they rewrite the molecule
+                             on the server. Nothing is removed here. -->
+                        <button class="toolbar-btn" onclick="toggleViewerHydrogens()" id="btn-hide-h"
+                            title="Hide/show hydrogens in the 3D view. Nothing is removed from the molecule — use Remove Hs in the panel for that.">
+                            Hide H
+                        </button>
                         <button class="toolbar-btn" onclick="resetView()" title="Reset camera to default orientation">
                             Reset
                         </button>

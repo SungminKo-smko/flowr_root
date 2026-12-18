@@ -1553,6 +1553,12 @@ function _resetAppState(opts = {}) {
     // there this IS the way out, with the adapter's MutationObserver as the
     // backup. Optional-called because older adapters lack the verb.
     state.viewer?.exitExpanded?.();
+    // Same argument for the hydrogen filter: it is a way of looking at a molecule
+    // that is about to be thrown away, and every other viewer display flag below
+    // (refLigandVisible, genHsVisible, surfaceOn, bindingSiteVisible) is reset
+    // here too. Leaving it on would hand the next upload a toolbar that says
+    // "Show H" over a structure the user never hid anything on.
+    setViewerHydrogensHidden(false);
 
     // ── Tear down 3D viewer contents ──
     if (state.generatedModel !== null) {
@@ -4219,6 +4225,12 @@ function _executeClearAll() { // NOSONAR
     state.iterationIdx = 0;
     state.activeView = 'ref';
     state.originalLigand = null;
+    // The prediction is still the reference's and still this checkpoint's, but
+    // it is stamped with the round it came from and every round has just been
+    // deleted -- a number labelled "round 3" beside an empty history is worse
+    // than no number. The next Generate puts a fresh one back. /clear-history
+    // does the same to the server's copy.
+    _forgetRefPredAffinity();
 
     // Hide original ligand card
     const origSection = document.getElementById('original-ligand-card-section');
@@ -4500,6 +4512,43 @@ function toggleRefLigandVisibility() {
 }
 
 // =========================================================================
+// Hydrogens in the 3D view (display only)
+// =========================================================================
+// Not to be confused with removeRefHydrogens() / removeGenHydrogens() further
+// down: those rewrite the molecule (the reference one over the server, at
+// /ligand-remove-hs) and change what later requests carry. This one only tells
+// Mol* to stop drawing hydrogens; every atom stays loaded, so switching it off
+// draws them back where they were. The viewer owns the flag -- see
+// setHideHydrogens() in viewer-adapter.js -- which is what makes it survive a
+// reload of the structures: a new round, a conformer swap, Set-as-Reference and
+// a session restore all build their representations through the adapter and come
+// up filtered with no second call from here.
+//
+// NOT saved into the session file, and not kept across a page reload: it is a
+// way of looking at the screen, like the camera, and persisting it would need a
+// settings round-trip through server.py.
+
+/** Single writer of the hydrogen filter and of the button that shows it. */
+function setViewerHydrogensHidden(on) {
+    state.viewer?.setHideHydrogens?.(on);
+    // The label comes from what the viewer IS, not from what it was asked for. The
+    // call above is optional-chained so an adapter without the verb cannot throw,
+    // and this is what stops that case from leaving a button that says "Show H"
+    // over a structure whose hydrogens are all still on screen.
+    const hidden = !!state.viewer?.getHideHydrogens?.();
+    const btn = document.getElementById('btn-hide-h');
+    if (btn) {
+        btn.textContent = hidden ? 'Show H' : 'Hide H';
+        btn.classList.toggle('active', hidden);
+    }
+}
+
+function toggleViewerHydrogens() {
+    setViewerHydrogensHidden(!state.viewer?.getHideHydrogens?.());
+    state.viewer?.render?.();
+}
+
+// =========================================================================
 // Generation
 // =========================================================================
 
@@ -4736,6 +4785,12 @@ async function startGeneration() { // NOSONAR
         }
     }
 
+    // Which molecule the reference affinity coming back will belong to. The
+    // server scores the ligand it holds at the moment /generate is posted, so
+    // that is the moment to remember which object on this page that was. See
+    // _stampRefPredAffinity() for why identity has to be checked afterwards.
+    const ligandAtSubmit = state.ligandData;
+
     try {
         // 1. Submit generation request — this triggers GPU allocation
         _updateDeviceBadge('ALLOCATING…', 'loading');
@@ -4774,6 +4829,12 @@ async function startGeneration() { // NOSONAR
             results: data.results,
         });
         state.iterationIdx++;
+
+        // The reference ligand's PREDICTED affinity, scored by the worker with
+        // this same checkpoint in this same run (see _refPredAffinity). Written
+        // BEFORE renderResults(), which draws the reference card from it.
+        _stampRefPredAffinity(ligandAtSubmit, data.ref_pred_affinity, state.iterationIdx);
+
         await renderResults(data);
 
         const modeLabel = data.mode === 'flowr' ? 'PRIISM' : (data.mode || 'Mock');
@@ -5336,6 +5397,144 @@ function _refAffinity() {
 }
 
 /**
+ * The reference ligand's PREDICTED affinity: the model's own affinity head run
+ * on the uploaded reference, in its own pocket, during the last Generate.
+ *
+ * Not the same quantity as _refAffinity() above, which is an EXPERIMENTAL value
+ * crawled out of the SDF's property tags by whoever made the file. The two are
+ * always shown side by side and separately labelled; neither ever stands in for
+ * the other. The predicted one is what the generated molecules' numbers can
+ * honestly be compared with, because it comes from the same head of the same
+ * checkpoint in the same run.
+ *
+ * Why it lives on state.ligandData rather than being fetched when needed: it
+ * belongs to exactly one molecule scored by exactly one model, and the card has
+ * to draw without a round trip. Keeping it beside ref_affinity makes the
+ * invalidation fall out of code that already exists -- every path that replaces
+ * the reference (/upload/ligand, /set-reference, /select-conformer, the RCSB
+ * fetch, undo-reference) assigns a whole new object from the server's reply, and
+ * no reply carries this key, so a prediction made for the previous reference
+ * cannot survive a reference swap. That is the one way this number could lie.
+ *
+ * Deliberately NOT cleared by Remove Hs / Add Hs: those mutate ligandData in
+ * place and the server's /ligand-remove-hs and /ligand-add-hs only hand back a
+ * re-rendered SDF -- they never repoint job["ligand_path"] -- so the file the
+ * model would score is unchanged, and the model strips hydrogens itself before
+ * featurising anyway. It IS cleared explicitly by a checkpoint swap and by a
+ * finished finetune: the number would still be this molecule's, but from a model
+ * the user has stopped running. server.py mirrors both rules in
+ * _drop_ref_pred_affinity(); if you change one, change the other.
+ *
+ * @returns {{status: string, values: ?Object, detail: ?string, round: ?number,
+ *            pocket_cutoff: ?number, noise_scale: ?number}|null}
+ */
+function _refPredAffinity() {
+    const rp = state.ligandData?.ref_pred_affinity;
+    return (rp && typeof rp === 'object' && typeof rp.status === 'string') ? rp : null;
+}
+
+/**
+ * Record the reference's predicted affinity on the molecule it was computed FOR.
+ *
+ * `ligandAtSubmit` is the object state.ligandData pointed at when /generate was
+ * posted; the server scored the reference it held at that moment. A run takes
+ * minutes, and nothing stops the reference changing while it goes: "Set as
+ * Reference" and "Use original as reference" replace state.ligandData wholesale
+ * with no _generating guard, and _freezeSidebar() only freezes #setup-pane while
+ * those buttons live in #results-panel. Without this check the new molecule
+ * inherited the old one's prediction, stamped with the round that had just
+ * finished -- a number for a different compound, presented as this round's.
+ *
+ * Identity, not value equality: two uploads of the same file are two references
+ * as far as the server is concerned, and each is scored separately.
+ *
+ * Written unconditionally otherwise, INCLUDING to null: an LBDD run and a
+ * de novo / pocket-only run report nothing, and the value left by a previous
+ * SBDD round must not be read as this round's. The round number is stamped here
+ * because only the page knows it, and the card says which round it came from.
+ *
+ * server.py has the same guard on its own copy (an epoch counter bumped by
+ * _drop_ref_pred_affinity), because this page is not the only writer: the next
+ * /job/<id> poll would otherwise hand the stale value straight back.
+ *
+ * @returns {boolean} true when the value was recorded.
+ */
+function _stampRefPredAffinity(ligandAtSubmit, refPred, round) {
+    if (!ligandAtSubmit || state.ligandData !== ligandAtSubmit) return false;
+    state.ligandData.ref_pred_affinity = (refPred && typeof refPred === 'object')
+        ? { ...refPred, round }
+        : null;
+    return true;
+}
+
+/**
+ * Forget the predicted reference affinity, and take it off the screen.
+ *
+ * Called when the MODEL changes under a reference that has not (a checkpoint
+ * swap, a finished finetune, a recovery or restore that fell back to the base
+ * checkpoint): the number is still this molecule's, but from a model the user
+ * has stopped running. Also by Clear All, where the value is still true but the
+ * round it is stamped with no longer exists. A change of REFERENCE does not come
+ * here -- those paths replace state.ligandData wholesale, which drops the value
+ * with the rest of the old molecule's data.
+ *
+ * Redrawing is part of the job, not the caller's. The reference card shows the
+ * value, and the Affinity view draws it as a line and names the round in its
+ * banner; a visible Affinity view is only re-rendered when its tab is pressed
+ * (_analysisStamp), so without the redraw here the plot kept saying "by the
+ * model that ran round 2" after the card beside it had gone blank.
+ */
+function _forgetRefPredAffinity() {
+    if (!state.ligandData) return;
+    state.ligandData.ref_pred_affinity = null;
+    _showRefLigandCard();
+    if (_activeViewerView === 'affinity' && state.generatedResults?.length) {
+        showAffinityDistribution();
+    }
+}
+
+/**
+ * The predicted reference value for one affinity key, or null.
+ *
+ * `key` is always the key of whatever it is being compared against, never a
+ * choice made here: the model predicts all four (pIC50/pKi/pKd/pEC50) and
+ * picking one for the reference while the molecules lead with another would put
+ * two different heads' numbers next to each other.
+ */
+function _refPredValue(key) {
+    const rp = _refPredAffinity();
+    return rp?.status === 'ok' ? _fin(rp.values?.[key]) : null;
+}
+
+/**
+ * Which of the rounds on an affinity plot the reference prediction belongs to,
+ * as an index into `rounds`, or -1 for "cannot say".
+ *
+ * The reference is scored once per run, by the checkpoint that ran THAT run. In
+ * active learning the checkpoint changes between rounds, so a plot showing
+ * rounds 1-3 is showing three models' output, and the prediction is only
+ * like-for-like with one of them. Flattening every round into one count made
+ * the banner compare a round-3 model's reference against round-1 molecules
+ * scored by the base model, and the full-width line asserted the same thing
+ * visually.
+ *
+ * `round` is 1-based (the label the user sees); `round.iteration` is 0-based.
+ *
+ * The fallback is deliberately narrow: with a single round on the plot there is
+ * nothing to confuse it with, so an unstamped value (a session saved before the
+ * stamp existed) still gets drawn. With several rounds, refusing to guess is the
+ * only safe answer and the banner says the comparison is unavailable.
+ */
+function _refPredRoundIdx(rounds, refPred) {
+    if (!Array.isArray(rounds) || rounds.length === 0) return -1;
+    if (typeof refPred?.round === 'number') {
+        const i = rounds.findIndex(r => (r.iteration ?? 0) + 1 === refPred.round);
+        if (i !== -1) return i;
+    }
+    return rounds.length === 1 ? 0 : -1;
+}
+
+/**
  * The affinity type a card leads with: the one the list is sorted by when the
  * sort is an affinity, otherwise the first type the run produced (pIC50 first).
  */
@@ -5584,6 +5783,10 @@ function _applyResultsView() {
         const row = k.c.querySelector('.rc-aff');
         if (row) row.innerHTML = _affRowHtml(_ligandFields(results[k.idx]?.properties), { force });
     }
+    // The reference card sits in the same grid and has to follow the same
+    // headline, or the sort leaves it quoting a different affinity type from the
+    // molecules it is being compared with. See _syncRefCardAff().
+    _syncRefCardAff();
     const body = cards[0].parentElement;
     const frag = document.createDocumentFragment();
     keyed.forEach(k => frag.appendChild(k.c));
@@ -5978,16 +6181,116 @@ function _showRefLigandCard() { // NOSONAR
     const card = document.getElementById('ref-ligand-card');
     if (card) card.title = smiles;
 
-    // Experimental affinity (from the SDF tag) and properties — only what exists.
-    const ra = _refAffinity();
-    const affEl = document.getElementById('ref-card-aff');
-    if (affEl) {
-        affEl.innerHTML = ra
-            ? `<b>${ra.value.toFixed(2)}</b><span>${escapeHtml(ra.label)} exp.</span>`
-            : (_resultsCtx.hasAff ? '<b class="rc-na">\u2014</b><span>exp. n/a</span>' : '');
-        affEl.classList.toggle('hidden', !affEl.innerHTML);
-    }
+    // Affinity (predicted and/or experimental) and properties — only what exists.
+    _syncRefCardAff();
     if (propsEl) propsEl.innerHTML = _propsHtml(_ligandFields(state.refProperties).cells);
+}
+
+/**
+ * Redraw just the reference card's affinity row.
+ *
+ * Its own function because the row goes stale on its own, without the rest of
+ * the card changing: _refCardAffHtml() leads with _leadAffKey(), which follows
+ * the results sort, and changing the sort re-headlines the generated cards
+ * in place (_applyResultsView) without going near the reference. Sorting by pKd
+ * then left the molecules leading with pKd and the reference beside them still
+ * saying pIC50 — two different heads' numbers presented as a comparison.
+ * Calling the whole of _showRefLigandCard() there would redraw the thumbnail
+ * too, which is the expensive part and has not changed.
+ */
+function _syncRefCardAff() {
+    const affEl = document.getElementById('ref-card-aff');
+    if (!affEl) return;
+    affEl.innerHTML = _refCardAffHtml();
+    affEl.classList.toggle('hidden', !affEl.innerHTML);
+}
+
+/**
+ * The reference card's affinity row: the model's PREDICTION first, then the
+ * EXPERIMENTAL value from the SDF, each with its own label.
+ *
+ * Both, never one in place of the other, and never relabelled as each other —
+ * a predicted pIC50 shown as if it were the file's measured pKd would be the
+ * worst outcome this feature could have. The predicted chip always names the
+ * same affinity type the generated cards are leading with (_leadAffKey), so the
+ * reference and the molecules beside it are the same head of the same model;
+ * the other three predicted types are in its tooltip.
+ *
+ * The row is empty — and so hidden by `.rc-aff:empty` — until there is
+ * something to say. The "n/a" placeholders are therefore gated on this session
+ * having produced affinities (_resultsCtx.hasAff) or having reported on the
+ * reference at all (`rp`): before the first Generate, a card with two dashes on
+ * it would be asserting an absence nobody has checked yet. Afterwards the
+ * placeholder carries the reason in its tooltip rather than being blank.
+ */
+function _refCardAffHtml() {
+    const chips = [];
+    const rp = _refPredAffinity();
+    if (rp?.status === 'ok') {
+        // The lead key, unless this prediction happens not to carry it.
+        const key = _refPredValue(_leadAffKey()) !== null
+            ? _leadAffKey()
+            : _AFF_KEYS.find(k => _fin(rp.values?.[k]) !== null);
+        const v = key ? _fin(rp.values[key]) : null;
+        if (v !== null) {
+            const all = _AFF_KEYS
+                .filter(k => _fin(rp.values?.[k]) !== null)
+                .map(k => `${_AFFINITY_LABELS[k]} ${_fin(rp.values[k]).toFixed(2)}`)
+                .join('  \u00b7  ');
+            chips.push({
+                html: `<b>${v.toFixed(2)}</b><span>${escapeHtml(_AFFINITY_LABELS[key] || key)} pred.</span>`,
+                title: 'Predicted by the model that generated'
+                    + (rp.round ? ` round ${rp.round}` : ' these molecules')
+                    + `: ${all}`
+                    + (_fin(rp.pocket_cutoff) !== null
+                        ? `. Pocket cut at ${_fin(rp.pocket_cutoff)} Å`
+                        : '')
+                    + '. '
+                    // The honest caveat, stated rather than implied away. Same
+                    // model, same pocket, same head -- but the reference is
+                    // scored on the pose as uploaded (lig time 1), while a
+                    // generated molecule's number is read at the last
+                    // integration step of its own trajectory. The offset
+                    // between those two readings is not known and nothing here
+                    // corrects for it, so the tooltip tells the user to read
+                    // the gap as a direction rather than a measurement.
+                    + 'Scored on the uploaded pose, not at the end of a '
+                    + 'generation trajectory like the molecules\' values: read '
+                    + 'the gap as indicative, not calibrated.',
+            });
+        }
+    } else if (rp?.status === 'unsupported') {
+        chips.push({
+            html: '<b class="rc-na">\u2014</b><span>pred. n/a</span>',
+            title: 'This model does not predict affinity: the checkpoint has no '
+                + 'affinity head, so there is nothing to compare against.',
+        });
+    } else if (rp?.status === 'failed') {
+        chips.push({
+            html: '<b class="rc-na">\u2014</b><span>pred. failed</span>',
+            title: 'Scoring the reference failed, which did not affect the '
+                + `generated molecules: ${rp.detail || 'no reason was given'}.`,
+        });
+    }
+
+    const ra = _refAffinity();
+    if (ra) {
+        const raw = state.ligandData?.ref_affinity;
+        chips.push({
+            html: `<b>${ra.value.toFixed(2)}</b><span>${escapeHtml(ra.label)} exp.</span>`,
+            title: `Measured, from the uploaded file's "${raw?.raw_tag}" tag`
+                + (raw?.unit ? ` (${raw.assay_type} = ${raw.raw_value} ${raw.unit})` : ''),
+        });
+    } else if (_resultsCtx.hasAff || rp) {
+        chips.push({
+            html: '<b class="rc-na">\u2014</b><span>exp. n/a</span>',
+            title: 'The uploaded file carries no recognised affinity tag, so this '
+                + 'reference has no measured value.',
+        });
+    }
+
+    return chips.map(c =>
+        `<span class="rc-aff-item" title="${escapeHtml(c.title)}">${c.html}</span>`).join('');
 }
 
 /** Put a drawn thumbnail into a card's 2D slot (immediately; the card is on screen). */
@@ -7228,7 +7531,23 @@ function _analysisStamp() {
     let sel = '';
     try { sel = _getSelectedOriginalIndices().join(','); } catch (e) { /* no results yet */ }
     const affType = document.getElementById('rank-affinity-type')?.value || '';
-    return [state.jobId || '', state.iterationIdx, (state.generatedResults || []).length, sel, affType].join(':');
+    // The reference ligand too: the Affinity and Chemical Space plots draw it as
+    // a line / a point, and "Set as Reference" (or undo-reference, or picking
+    // another conformer) changes none of the other four terms — same job, same
+    // round, same molecules, same selection. So a parked plot was handed back on
+    // the next tab press with the PREVIOUS reference's line still on it. Keyed
+    // on the SMILES rather than on the drawn value, so a swap to a molecule that
+    // has no affinity at all also counts as a change.
+    const ref = state.ligandData?.smiles_noH || state.ligandData?.smiles || '';
+    // And the reference's predicted affinity, which the Affinity view draws as a
+    // second line. A checkpoint swap clears it without touching anything else
+    // above, so without this term the swapped-away model's line would survive on
+    // a parked plot. Status + round identifies it: the value itself only changes
+    // with a Generate, which moves iterationIdx anyway.
+    const rp = state.ligandData?.ref_pred_affinity;
+    const refPred = rp ? `${rp.status}@${rp.round ?? ''}` : '';
+    return [state.jobId || '', state.iterationIdx, (state.generatedResults || []).length,
+            sel, affType, ref, refPred].join(':');
 }
 
 /** Record that `view`'s pane holds a successfully drawn plot for `stamp`. */
@@ -8046,6 +8365,12 @@ function _buildSessionPayload() {
             // block rebuilt from the parsed molecule, which no longer has them.
             // POST /api/session/restore reads this key for exactly that reason.
             refAffinity: state.ligandData.ref_affinity || null,
+            // And the PREDICTED one, for the same reason: the server cannot
+            // re-derive it either (it costs a GPU forward pass, and nothing but
+            // a Generate produces one), so without this a reloaded session
+            // showed the experimental number next to a blank where the model's
+            // own prediction had been. See _refPredAffinity().
+            refPredAffinity: state.ligandData.ref_pred_affinity || null,
         } : null,
         generation: {
             genMode: state.genMode,
@@ -8493,6 +8818,14 @@ async function _repairRecoveredJob(goneJobId, newJobId, data) {
         // The one writer of the card, as it is everywhere else. This is the
         // part the user keeps: the card stops claiming a model that is gone.
         _updateModelCard();
+        // Same reason the model card is rewritten: the reference's predicted
+        // affinity came from the finetuned model that is gone, and the next
+        // round will come from the base checkpoint instead. A manual swap clears
+        // it (confirmLoadCheckpoint) precisely so no number is attributed to a
+        // model that is not running; a recovery that falls back to base must not
+        // be the one path that keeps it. The loss itself is already reported
+        // below, so there is nothing extra to say.
+        _forgetRefPredAffinity();
         losses.push({
             kind: 'finetune',
             message: 'the unsaved finetuned model was lost, so this session '
@@ -8787,6 +9120,10 @@ function _restoreLigandUI(ligand, jobId) {
         // Sessions saved before this was recorded have none: the row then stays
         // empty rather than keeping the value of whatever was loaded before.
         ref_affinity: ligand.refAffinity || null,
+        // Likewise for the predicted one. A session saved before the first
+        // Generate has none, and that is the honest state: the card then shows
+        // the experimental value alone, and the next Generate adds the other.
+        ref_pred_affinity: ligand.refPredAffinity || null,
     };
 
     // Rebuild _atomByIdx map
@@ -9016,7 +9353,8 @@ async function restoreSession(session, fromLanding, progress = {}) {
     state._alRound = session.activeLearning?.round || 0;
 
     // Server-side validation: if AL ckpt didn't exist on server, clear frontend state
-    if (state._alFinetuned && data.al_valid === false) {
+    const alCkptLost = state._alFinetuned && data.al_valid === false;
+    if (alCkptLost) {
         state._alFinetuned = false;
         state._alCkptPath = null;
         state._alCheckpointSaved = false;
@@ -9033,6 +9371,12 @@ async function restoreSession(session, fromLanding, progress = {}) {
     // ── Restore protein & ligand ──
     if (session.protein) _restoreProteinUI(session.protein, data.job_id);
     if (session.ligand) _restoreLigandUI(session.ligand, data.job_id);
+
+    // The saved reference prediction came from the finetuned model the server
+    // could not find, so it is not the model this session will run. Cleared HERE
+    // and not beside the alCkptLost check above, because _restoreLigandUI() is
+    // what puts state.ligandData -- and the saved value on it -- in place.
+    if (alCkptLost) _forgetRefPredAffinity();
 
     // ── Apply workflow mode ──
     _applyWorkflowMode(state.workflowType);
@@ -9926,6 +10270,13 @@ async function _pollActiveLearning() { // NOSONAR
                 state._alCheckpointSaved = false;
                 state._alRound = (state._alRound || 0) + 1;
                 _selectedCkptPath = data.finetuned_ckpt_path;
+                // The finetune IS a different model, so the reference's
+                // predicted affinity no longer comes from the one that will run
+                // next. Dropping it is what makes the card say nothing rather
+                // than attribute the old model's number to the new one; the
+                // next Generate re-scores the reference. server.py does the
+                // same to its copy (_drop_ref_pred_affinity).
+                _forgetRefPredAffinity();
                 _updateModelCard();
                 // There is a finetuned checkpoint again, so an earlier
                 // recovery's complaint about having lost one no longer applies.
@@ -10149,6 +10500,8 @@ async function confirmLoadCheckpoint(ckptPath) {
         state._alCkptPath = null;
         state._alCheckpointSaved = false;
         state._alRound = 0;
+        // A hand-picked checkpoint: same reasoning as the finetune above.
+        _forgetRefPredAffinity();
         _updateModelCard();
         // The user has chosen the model by hand, so whatever a recovery lost
         // about the previous one is settled: this is the model that will run.
@@ -11722,6 +12075,112 @@ async function showAffinityDistribution() {
     }
 }
 
+/**
+ * The Affinity view's banner: what is known about the reference ligand, with
+ * the model's PREDICTION and the SDF's measurement stated as the two different
+ * things they are.
+ *
+ * Three cases have to read differently, and all three happen:
+ *  * a prediction and a measurement -> both, each named, plus how many of the
+ *    molecules IN THE ROUND THAT PRODUCED IT beat the predicted one (the only
+ *    like-for-like count available, which is the whole reason the prediction
+ *    exists; see _refPredRoundIdx() for why it is one round and not all of
+ *    them);
+ *  * a prediction only (no affinity tag in the uploaded file) -> the banner is
+ *    still useful, where before there was no banner at all;
+ *  * no prediction because the checkpoint has no affinity head -> this view is
+ *    normally unreachable then, since /affinity-distribution answers 400 when
+ *    no molecule carries an affinity either. It is kept for the case where a
+ *    round generated with an affinity model is still on screen after a swap to
+ *    one without: the banner then says so instead of leaving the missing line
+ *    unexplained.
+ *
+ * `data.affinity_types[0]` is the type being drawn (showAffinityDistribution
+ * narrows the list to the selected one), so the "beats the reference" count is
+ * about the plot the user is looking at and names its type. NOT _leadAffKey():
+ * the results sort and the Affinity view's type selector are independent, and
+ * reading the sort here put one head's number under the other's label.
+ *
+ * Every predicted line also carries the comparability caveat. The reference goes
+ * through fm_pocket._predict_affinity on the pose as uploaded, at lig time
+ * 1-1e-4; a generated molecule's affinity is read at the LAST integration step
+ * of its own trajectory. Same model, same pocket, same head, different point of
+ * the trajectory, and the offset between the two readings has not been measured.
+ * Nothing here corrects for it, so the banner says so.
+ */
+function _renderAffinityRefBanner(refInfo, data, refAff, refPred) {
+    if (!refInfo) return;
+    const lines = [];
+
+    const affType = (data.affinity_types || [])[0] || null;
+    const predVal = refPred?.status === 'ok' && affType ? _refPredValue(affType) : null;
+    if (predVal !== null) {
+        const label = _AFFINITY_LABELS[affType] || affType;
+        const rounds = data.distributions?.[affType] || [];
+        // ONE round's molecules, never all of them: see _refPredRoundIdx().
+        const idx = _refPredRoundIdx(rounds, refPred);
+        const values = idx === -1 ? [] : (rounds[idx].values || []);
+        const roundLabel = idx === -1 ? '' : `round ${(rounds[idx].iteration ?? 0) + 1}`;
+        const count = idx === -1
+            // Several rounds on the plot and no way to tell which model scored
+            // the reference. Saying so beats quoting a count across models.
+            ? 'the round it was scored in is not on this plot, so no count is shown'
+            : `${values.filter(v => _fin(v) !== null && v >= predVal).length} of `
+              + `${values.length} molecule${values.length === 1 ? '' : 's'} in `
+              + `${roundLabel} score at or above it`;
+        lines.push(
+            `<strong>Reference, predicted:</strong> ${escapeHtml(label)} = ${predVal.toFixed(2)}`
+            + `<span class="affinity-ref-raw">`
+            + (roundLabel
+                ? `by the model that ran ${escapeHtml(roundLabel)} \u2014 `
+                : 'by this model \u2014 ')
+            + `${escapeHtml(count)}</span>`
+            // The caveat, every time the number is shown. Stated and not
+            // corrected for: the reference is scored on the pose as uploaded,
+            // the molecules at the end of their own generation trajectory, and
+            // the offset between those two readings has not been measured.
+            + `<span class="affinity-ref-raw">Same model, pocket and affinity`
+            + ` type as those molecules, but scored on the uploaded pose rather`
+            + ` than at the end of a generation trajectory: read the gap as`
+            + ` indicative, not calibrated.</span>`
+        );
+    } else if (refPred?.status === 'unsupported') {
+        lines.push('<strong>Reference, predicted:</strong> unavailable'
+            + '<span class="affinity-ref-raw">this model does not predict affinity'
+            + ' \u2014 the checkpoint has no affinity head</span>');
+    } else if (refPred?.status === 'failed') {
+        lines.push('<strong>Reference, predicted:</strong> unavailable'
+            + `<span class="affinity-ref-raw">scoring the reference failed: `
+            + `${escapeHtml(refPred.detail || 'no reason was given')}</span>`);
+    }
+
+    if (refAff) {
+        const rawDesc = refAff.unit
+            ? `${refAff.assay_type} = ${refAff.raw_value} ${refAff.unit}`
+            : `${refAff.assay_type} = ${refAff.raw_value}`;
+        lines.push(
+            `<strong>Reference, measured:</strong> ${escapeHtml(refAff.p_label)} = ${refAff.p_value.toFixed(2)}`
+            + `<span class="affinity-ref-raw">from the uploaded file's`
+            + ` <code>${escapeHtml(refAff.raw_tag)}</code> tag: ${escapeHtml(rawDesc)}</span>`
+        );
+    }
+
+    if (lines.length === 0) {
+        refInfo.innerHTML = '';
+        refInfo.classList.add('hidden');
+        return;
+    }
+    refInfo.classList.remove('hidden');
+    refInfo.innerHTML = `
+            <div class="affinity-ref-banner">
+                <span class="affinity-ref-icon"></span>
+                <div class="affinity-ref-text">
+                    ${lines.map(l => `<div class="affinity-ref-line">${l}</div>`).join('')}
+                </div>
+            </div>
+        `;
+}
+
 function _renderAffinityPlots(data) {
     const container = document.getElementById('affinity-plot-container');
     const refInfo = document.getElementById('affinity-ref-info');
@@ -11733,23 +12192,13 @@ function _renderAffinityPlots(data) {
     }
 
     const refAff = data.ref_affinity;
+    // The predicted reference comes from the page's own copy, not from this
+    // reply: it belongs to one molecule scored by one checkpoint, and keeping it
+    // where the card reads it from means the card and the plot can never show
+    // two different numbers for the same reference. See _refPredAffinity().
+    const refPred = _refPredAffinity();
 
-    // Show reference affinity info banner if detected
-    if (refAff) {
-        refInfo.classList.remove('hidden');
-        const rawDesc = refAff.unit
-            ? `${refAff.assay_type} = ${refAff.raw_value} ${refAff.unit}`
-            : `${refAff.assay_type} = ${refAff.raw_value}`;
-        refInfo.innerHTML = `
-            <div class="affinity-ref-banner">
-                <span class="affinity-ref-icon"></span>
-                <div class="affinity-ref-text">
-                    <strong>Reference ligand:</strong> ${escapeHtml(refAff.p_label)} = ${refAff.p_value.toFixed(2)}
-                    <span class="affinity-ref-raw">(from SDF tag <code>${escapeHtml(refAff.raw_tag)}</code>: ${escapeHtml(rawDesc)})</span>
-                </div>
-            </div>
-        `;
-    }
+    _renderAffinityRefBanner(refInfo, data, refAff, refPred);
 
     // Create one plot per affinity type
     data.affinity_types.forEach((affType) => {
@@ -11804,7 +12253,60 @@ function _renderAffinityPlots(data) {
             });
         });
 
-        // Reference line (if same affinity type matches)
+        // ── Reference lines ──
+        // The PREDICTED one first, and on the left. It is the comparison that
+        // actually holds: same affinity head, same checkpoint, same run as the
+        // round it is drawn over, so a molecule above the line beats the
+        // reference by the only measure both were scored on. It exists for
+        // whichever type is being drawn, so unlike the experimental line it is
+        // never missing because the plot happens to show pKi instead of pIC50.
+        //
+        // Drawn over ONE round's violin, not across the plot. The reference is
+        // scored once per run by the checkpoint of that run, and in active
+        // learning each round has a different checkpoint; a full-width line
+        // asserted a baseline for rounds whose model never produced it. The
+        // x coordinates are category positions (integer n = nth violin, which
+        // is the order `rounds` is iterated in above), ±0.5 to cover the slot.
+        const refPredVal = _refPredValue(affType);
+        const refPredIdx = _refPredRoundIdx(rounds, refPred);
+        if (refPredVal !== null && refPredIdx !== -1) {
+            shapes.push({
+                type: 'line',
+                xref: 'x',
+                x0: refPredIdx - 0.5,
+                x1: refPredIdx + 0.5,
+                y0: refPredVal,
+                y1: refPredVal,
+                yref: 'y',
+                // Bronze and dotted against the experimental line's red dashes:
+                // two reference baselines on one plot have to be told apart on
+                // hue AND on dash, and --reference is the system's baseline
+                // token (CHART.original) with nothing else drawing it here.
+                line: { color: CHART.original, width: 2, dash: 'dot' },
+            });
+            annotations.push({
+                y: refPredVal,
+                // Pinned to its own violin too, and left of it, where the
+                // experimental annotation is right-anchored at the plot edge:
+                // when the two values are close the labels would otherwise sit
+                // on top of each other and neither could be read.
+                x: refPredIdx - 0.5,
+                xref: 'x',
+                yref: 'y',
+                text: `Ref pred: ${refPredVal.toFixed(2)}`,
+                showarrow: false,
+                font: { color: CHART.original, size: 12, family: CHART.fontData },
+                bgcolor: CHART.panelBg,
+                bordercolor: CHART.original,
+                borderwidth: 1,
+                borderpad: 4,
+                xanchor: 'left',
+            });
+        }
+
+        // The EXPERIMENTAL one, only on the plot whose type it actually is: the
+        // SDF carries one specific assay (a pKd, say), and drawing it across a
+        // pIC50 distribution would assert an equivalence nobody measured.
         if (refAff) {
             const refKeyMap = { 'pIC50': 'pic50', 'pKi': 'pki', 'pKd': 'pkd', 'pEC50': 'pec50' };
             const mappedKey = refKeyMap[refAff.p_label];
@@ -11826,7 +12328,9 @@ function _renderAffinityPlots(data) {
                     x: 0.97,
                     xref: 'paper',
                     yref: 'y',
-                    text: `Ref: ${refVal.toFixed(2)}`,
+                    // "exp." even when it is the only line: the number is a
+                    // measurement and must not read as the model's output.
+                    text: `Ref exp: ${refVal.toFixed(2)}`,
                     showarrow: false,
                     font: { color: CHART.reference, size: 12, family: CHART.fontData },
                     bgcolor: CHART.panelBg,
@@ -12172,6 +12676,11 @@ async function addRefHydrogens() {
         state.ligandData.num_heavy_atoms = data.num_heavy_atoms;
         state.ligandData.has_explicit_hs = true;
 
+        // The viewer's Hide H filter comes off for the same reason as in
+        // addGenHydrogens(): the user just asked for these hydrogens, and a
+        // display filter must not be what answers them.
+        setViewerHydrogensHidden(false);
+
         // Rebuild heavy-atom index mapping (atom indices changed)
         state.heavyAtomMap = new Map();
         let heavyIdx = 0;
@@ -12251,6 +12760,10 @@ function removeGenHydrogens() {
  */
 function addGenHydrogens() {
     state.genHsVisible = true;
+    // Asking for hydrogens back is also asking to see them: without this the
+    // viewer's own Hide H filter would swallow the ones this just loaded, and the
+    // button would look broken.
+    setViewerHydrogensHidden(false);
     _refreshGenLigandDisplay();
     showToast('Generated ligand Hs added', 'success');
 }

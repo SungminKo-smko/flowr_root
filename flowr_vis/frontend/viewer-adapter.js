@@ -310,6 +310,26 @@
             await b.commit();
         }
 
+        // ---- hydrogen display filter ----
+        // A VIEW filter, never an edit. Mol*'s own `ignoreHydrogens` type param drops
+        // the hydrogens from the ball-and-stick visuals' geometry; the structures keep
+        // every atom they were loaded with, so switching it off draws them back exactly
+        // where they were - no reload, no camera move - and nothing downstream of the
+        // viewer (the SDF the app sends, the properties it computes, the atom indices
+        // the selection is keyed on) can tell it was ever on. That is the whole reason
+        // it is done here and not by loading a hydrogen-free copy of the molecule,
+        // which is what the app's own "Remove Hs" buttons do.
+        //
+        // It is read inside _repParams, i.e. at the moment each representation is
+        // built, so anything loaded while it is on comes up filtered without a second
+        // call: a new round's ligand, a conformer swap, Set-as-Reference, the overlay
+        // models and a session restore all arrive through addModel/setStyle.
+        //
+        // Only the ball-and-stick branch gets it. Cartoon draws backbone, never
+        // hydrogens, and the molecular surface is built with ignoreHydrogens:true
+        // already (see _applySurface), so neither can disagree with this flag.
+        let hideH = false;
+
         function _repParams(style) {
             const out = [];
             const col = function (st) {
@@ -335,6 +355,7 @@
                 out.push(Object.assign({ type: 'ball-and-stick', typeParams: {
                     alpha: A(op), sizeFactor: sr,
                     sizeAspectRatio: sp ? Math.max(0.2, (sp.radius === undefined ? 0.3 : sp.radius) / sr * 0.5) : 1,
+                    ignoreHydrogens: hideH,
                 } }, col(sp && !style.stick ? sp : st)));
             }
             return out;
@@ -351,9 +372,14 @@
             });
             return plan;
         }
+        // The signature says when the component/representation TREE has to be rebuilt.
+        // alpha and ignoreHydrogens are left out of it because both are patched into
+        // the existing representations in place (see _flush), which is what keeps the
+        // hydrogen toggle from tearing the scene down and back up.
         function _shapeSig(plan) {
             return JSON.stringify(plan.map(function (p) {
-                const tp = Object.assign({}, p.spec.typeParams); delete tp.alpha;
+                const tp = Object.assign({}, p.spec.typeParams);
+                delete tp.alpha; delete tp.ignoreHydrogens;
                 return [p.i, p.item.sel, Object.assign({}, p.spec, { typeParams: tp })];
             }));
         }
@@ -383,17 +409,22 @@
                 }
                 if (!comp) continue;
                 const rep = await bs.representation.addRepresentation(comp, p.spec);
-                entry.reps.push({ ref: rep && rep.ref, alpha: p.spec.typeParams.alpha });
+                entry.reps.push({
+                    ref: rep && rep.ref,
+                    alpha: p.spec.typeParams.alpha,
+                    ignoreH: p.spec.typeParams.ignoreHydrogens,   // undefined for cartoon
+                });
             }
             entry.shapeSig = _shapeSig(plan);
         }
 
         // Apply the pending style/visibility state of a set of entries. Rebuilds
-        // run one by one; alpha-only changes and visibility flips are merged into
-        // a single state transaction / a single hierarchy call.
+        // run one by one; changes to the two in-place type params (alpha and the
+        // hydrogen filter) and visibility flips are merged into a single state
+        // transaction / a single hierarchy call.
         async function _flush(entries) {
-            const alphaB = mv.plugin.state.data.build();
-            let alphaN = 0;
+            const patchB = mv.plugin.state.data.build();
+            let patchN = 0;
             const toHide = [], toShow = [];
             for (const entry of entries) {
                 if (!entry.structure || entry.removed) continue;
@@ -407,20 +438,23 @@
                     } else {
                         plan.forEach(function (p, k) {
                             const r = entry.reps[k];
-                            if (r && r.ref && r.alpha !== p.spec.typeParams.alpha) {
-                                const a = p.spec.typeParams.alpha;
-                                alphaB.to(r.ref).update(function (old) {
-                                    if (old && old.type && old.type.params) old.type.params.alpha = a;
-                                });
-                                r.alpha = a; alphaN++;
-                            }
+                            if (!r || !r.ref) return;
+                            const a = p.spec.typeParams.alpha, ih = p.spec.typeParams.ignoreHydrogens;
+                            if (r.alpha === a && r.ignoreH === ih) return;
+                            patchB.to(r.ref).update(function (old) {
+                                if (!old || !old.type || !old.type.params) return;
+                                old.type.params.alpha = a;
+                                // undefined for cartoon, which has no such param.
+                                if (ih !== undefined) old.type.params.ignoreHydrogens = ih;
+                            });
+                            r.alpha = a; r.ignoreH = ih; patchN++;
                         });
                     }
                 }
                 const hide = wantHidden || entry.hidden;
                 if (hide !== entry.hiddenApplied) (hide ? toHide : toShow).push(entry);
             }
-            if (alphaN) await alphaB.commit();
+            if (patchN) await patchB.commit();
             const H = mv.plugin.managers.structure.hierarchy;
             const refOf = function (entry) {
                 return H.current.structures.find(function (s) { return s.cell.transform.ref === entry.structRef.ref; });
@@ -518,6 +552,16 @@
             if (!handle || !handle.__molstarEntry) return;
             handle.__molstarEntry.hidden = !visible;
             _scheduleStyle(handle.__molstarEntry);
+        }
+
+        // Turn the hydrogen display filter on or off for everything on screen and for
+        // everything loaded after it. Every entry is re-flushed, which patches the
+        // param into the live representations rather than rebuilding them.
+        function setHideHydrogens(on) {
+            on = !!on;
+            if (on === hideH) return;
+            hideH = on;
+            models.forEach(function (entry) { _scheduleStyle(entry); });
         }
         function zoomTo(sel, ms) {
             const targets = _modelsFor(sel);
@@ -1049,6 +1093,9 @@
             // expanded and empty today) without having to know about Mol*.
             isExpanded: function () { return expandedOn; },
             exitExpanded: _leaveExpanded,
+            // Hydrogens: a display filter over whatever is loaded, see _repParams.
+            setHideHydrogens: setHideHydrogens,
+            getHideHydrogens: function () { return hideH; },
             setModelVisible: setModelVisible,
             selectedAtoms: selectedAtoms,
             modelToScreen: modelToScreen,

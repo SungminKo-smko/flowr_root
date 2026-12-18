@@ -48,7 +48,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 JS_DIR = HERE / "js"
 APP_JS = HERE.parent / "frontend" / "app.js"
-SCENARIOS = ["scenarios_recovery.js", "scenarios_fidelity.js", "scenarios_coverage.js"]
+SCENARIOS = [
+    "scenarios_recovery.js",
+    "scenarios_fidelity.js",
+    "scenarios_coverage.js",
+    "scenarios_refaffinity.js",
+]
 NODE = shutil.which("node")
 TIMEOUT = 120
 
@@ -354,6 +359,154 @@ MUTATIONS = [
         "the restore POST's timeout",
         r"            signal: AbortSignal\.timeout\(RESTORE_REQUEST_TIMEOUT_MS\),",
         "",
+    ),
+    # ── The reference ligand's predicted affinity ──
+    (
+        'labelling the prediction as a prediction and not as the SDF measurement',
+        r"                html: `<b>\$\{v\.toFixed\(2\)\}</b><span>\$\{escapeHtml\(_AFFINITY_LABELS\[key\] \|\| key\)\} pred\.</span>`,",
+        "                html: `<b>${v.toFixed(2)}</b><span>${escapeHtml(_AFFINITY_LABELS[key] || key)} exp.</span>`,",
+    ),
+    (
+        'the predicted chip naming the type the generated cards lead with',
+        r"        const key = _refPredValue\(_leadAffKey\(\)\) !== null\n"
+        r"            \? _leadAffKey\(\)\n"
+        r"            : _AFF_KEYS\.find\(k => _fin\(rp\.values\?\.\[k\]\) !== null\);",
+        "        const key = 'pic50';",
+    ),
+    (
+        'saying so when the checkpoint has no affinity head',
+        r"    \} else if \(rp\?\.status === 'unsupported'\) \{\n        chips\.push\(\{\n            html: '<b class=\"rc-na\">",
+        "    } else if (false) {\n        chips.push({\n            html: '<b class=\"rc-na\">",
+    ),
+    (
+        'refusing to read a value that came with a non-ok status',
+        r"    return rp\?\.status === 'ok' \? _fin\(rp\.values\?\.\[key\]\) : null;",
+        "    return _fin(rp?.values?.[key]);",
+    ),
+    (
+        'the reference in the analysis stamp, so a parked plot is redrawn after a swap',
+        r"    return \[state\.jobId \|\| '', state\.iterationIdx, \(state\.generatedResults \|\| \[\]\)\.length,\n"
+        r"            sel, affType, ref, refPred\]\.join\(':'\);",
+        "    return [state.jobId || '', state.iterationIdx, (state.generatedResults || []).length,\n"
+        "            sel, affType].join(':');",
+    ),
+    (
+        "the banner's two statements being two statements",
+        r"                    \$\{lines\.map\(l => `<div class=\"affinity-ref-line\">\$\{l\}</div>`\)\.join\(''\)\}",
+        "                    ${lines.join(' ')}",
+    ),
+    (
+        'the count of molecules that beat the predicted reference',
+        r"v >= predVal\)\.length\} of `",
+        "v > predVal).length} of `",
+    ),
+    # ── Which round the prediction belongs to (the cross-model trap) ──
+    (
+        'counting only the round whose model scored the reference',
+        r"        const values = idx === -1 \? \[\] : \(rounds\[idx\]\.values \|\| \[\]\);",
+        "        const values = rounds.flatMap(r => r.values || []);",
+    ),
+    (
+        "drawing the predicted line over its own round's violin only",
+        r"        const refPredIdx = _refPredRoundIdx\(rounds, refPred\);",
+        "        const refPredIdx = 0;",
+    ),
+    (
+        'refusing to locate an unstamped prediction among several rounds',
+        r"    return rounds\.length === 1 \? 0 : -1;",
+        "    return 0;",
+    ),
+    (
+        "the pocket cutoff the reference was scored at, in the card's tooltip",
+        r"                    \+ \(_fin\(rp\.pocket_cutoff\) !== null\n(?:.|\n)*?\n                        : ''\)",
+        "                    + ''",
+    ),
+    (
+        'the comparability caveat on the card tooltip',
+        r"                    \+ 'Scored on the uploaded pose, not at the end of a '(?:.|\n)*?indicative, not calibrated\.',",
+        "                    + '',",
+    ),
+    (
+        'the comparability caveat on the banner',
+        r"            \+ `<span class=\"affinity-ref-raw\">Same model, pocket and affinity`(?:.|\n)*?indicative, not calibrated\.</span>`",
+        "            + ''",
+    ),
+    # ── The wiring: who writes the value, and who clears it ──
+    (
+        'stamping the prediction onto the reference at all',
+        r"        _stampRefPredAffinity\(ligandAtSubmit, data\.ref_pred_affinity, state\.iterationIdx\);",
+        "",
+    ),
+    (
+        'the round stamp',
+        r"        \? \{ \.\.\.refPred, round \}",
+        "        ? { ...refPred }",
+    ),
+    (
+        'the round stamp being the round the user sees',
+        r"        _stampRefPredAffinity\(ligandAtSubmit, data\.ref_pred_affinity, state\.iterationIdx\);",
+        "        _stampRefPredAffinity(ligandAtSubmit, data.ref_pred_affinity, state.iterationIdx - 1);",
+    ),
+    (
+        'clearing the previous round when this one reports nothing',
+        r"        : null;\n    return true;",
+        "        : state.ligandData.ref_pred_affinity;\n    return true;",
+    ),
+    (
+        'the identity check that stops a replaced reference inheriting the number',
+        r"    if \(!ligandAtSubmit \|\| state\.ligandData !== ligandAtSubmit\) return false;",
+        "    if (!state.ligandData) return false;",
+    ),
+    (
+        'dropping the prediction when the checkpoint is swapped by hand',
+        r"        // A hand-picked checkpoint: same reasoning as the finetune above\.\n"
+        r"        _forgetRefPredAffinity\(\);",
+        "        // A hand-picked checkpoint: same reasoning as the finetune above.",
+    ),
+    (
+        'dropping it when a finetune produces a new model',
+        r"                // same to its copy \(_drop_ref_pred_affinity\)\.\n"
+        r"                _forgetRefPredAffinity\(\);",
+        "                // same to its copy (_drop_ref_pred_affinity).",
+    ),
+    (
+        'redrawing the card and any visible plot when the prediction is dropped',
+        r"    state\.ligandData\.ref_pred_affinity = null;\n"
+        r"    _showRefLigandCard\(\);\n"
+        r"    if \(_activeViewerView === 'affinity' && state\.generatedResults\?\.length\) \{\n"
+        r"        showAffinityDistribution\(\);\n    \}",
+        "    state.ligandData.ref_pred_affinity = null;",
+    ),
+    (
+        'the reference card following the sort the molecules were re-headlined with',
+        r"    // molecules it is being compared with\. See _syncRefCardAff\(\)\.\n"
+        r"    _syncRefCardAff\(\);",
+        "    // molecules it is being compared with. See _syncRefCardAff().",
+    ),
+    (
+        'dropping it when every round it could be labelled by is deleted',
+        r"    // does the same to the server's copy\.\n    _forgetRefPredAffinity\(\);",
+        "    // does the same to the server's copy.",
+    ),
+    (
+        'writing the prediction into the session file',
+        r"            refPredAffinity: state\.ligandData\.ref_pred_affinity \|\| null,",
+        "            refPredAffinity: null,",
+    ),
+    (
+        'reading it back out of one',
+        r"        ref_pred_affinity: ligand\.refPredAffinity \|\| null,",
+        "        ref_pred_affinity: null,",
+    ),
+    (
+        'the banner calling the experimental value measured',
+        r"            `<strong>Reference, measured:</strong> \$\{escapeHtml\(refAff\.p_label\)\} = \$\{refAff\.p_value\.toFixed\(2\)\}`",
+        "            `<strong>Reference:</strong> ${escapeHtml(refAff.p_label)} = ${refAff.p_value.toFixed(2)}`",
+    ),
+    (
+        'the card staying silent until something has actually been checked',
+        r"    \} else if \(_resultsCtx\.hasAff \|\| rp\) \{",
+        "    } else if (true) {",
     ),
 ]
 

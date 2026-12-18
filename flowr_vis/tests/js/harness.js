@@ -54,6 +54,12 @@ function makeEl(key = '') {
         closest() { return store; },
         querySelector(sel) { return elFor(`${key} ${sel}`); },
         querySelectorAll() { return []; },
+        // appendChild() already records into _children; exposing it as .children
+        // is what lets a scenario assert that something was actually appended
+        // (and what _renderAffinityPlots's own "did I draw anything" check reads).
+        get children() { return store._children; },
+        // Plotly's event API, used as elementNode.on('plotly_click', fn).
+        on() {},
         get parentNode() { return store; },
     };
     return store;
