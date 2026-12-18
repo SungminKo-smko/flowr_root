@@ -70,3 +70,7 @@ flowr_code.html
 
 # FLOWR.ui writes saved ligands here (POST /save-all-ligands)
 output/
+
+# graphify knowledge graph build output. Never commit: graph.json embeds nodes
+# extracted from docs/PRIISM_TODO.md, which is deliberately untracked.
+graphify-out/
