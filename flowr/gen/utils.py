@@ -224,6 +224,7 @@ def filter_substructure(
     max_fragment_cuts: int = 3,
     ring_system_index: int = 0,
     canonicalize_conformer: Optional[bool] = False,
+    fixed_atom_indices: Optional[Iterable[int]] = None,
 ):
     """
     Filter a list of generated molecules to only those that match the required substructure.
@@ -243,6 +244,9 @@ def filter_substructure(
                         never reads it (matching is topological), so every caller's
                         value is a no-op here. Kept for signature compatibility with
                         the loading path, where the flag does act.
+        fixed_atom_indices: The atoms of `ref_mols` that the generator actually held
+                        fixed. See `check_substructure_match`; when given it replaces
+                        the per-mode extraction entirely.
     Returns:
         Filtered list of generated molecules
     """
@@ -256,6 +260,7 @@ def filter_substructure(
             max_fragment_cuts=max_fragment_cuts,
             ring_system_index=ring_system_index,
             canonicalize_conformer=canonicalize_conformer,
+            fixed_atom_indices=fixed_atom_indices,
         ):
             filtered_ligs.append(gen_mol)
     return filtered_ligs
@@ -269,6 +274,7 @@ def check_substructure_match(
     max_fragment_cuts: int = 3,
     ring_system_index: int = 0,
     canonicalize_conformer: Optional[bool] = False,
+    fixed_atom_indices: Optional[Iterable[int]] = None,
 ) -> bool:
     """
     Check if a generated molecule contains the required substructure based on the inpainting mode.
@@ -288,16 +294,51 @@ def check_substructure_match(
                         (`HasSubstructMatch`), so no conformer is ever read; the
                         argument is accepted only so callers can pass their
                         `--canonicalize_conformer` through uniformly.
+        fixed_atom_indices: Indices into `ref_mol` of the atoms the generator actually
+                        held FIXED (not the ones it replaced). When the caller knows
+                        this -- because the user hand-picked atoms and the interpolant
+                        took that selection as `custom_replace_indices`, discarding the
+                        auto-derived mask -- the per-mode extraction below would ask for
+                        a different substructure than the one that was generated, and
+                        nothing could ever match. Passing the generator's own fixed set
+                        here short-circuits that extraction. `None` (the default) keeps
+                        the per-mode behaviour exactly as it was. An empty sequence is
+                        not the same as `None`: it means every atom was regenerated, so
+                        there is nothing left to require and any molecule is accepted.
+                        The indices must be on `ref_mol`'s own numbering; an index
+                        outside it raises rather than being dropped, because silently
+                        checking the wrong atoms is indistinguishable from the bug this
+                        argument exists to fix.
 
     Returns:
         True if the generated molecule contains the required substructure, False otherwise
     """
 
-    # Extract the expected substructure mask based on mode.
-    # For modes that REPLACE a structural motif (scaffold_hopping, scaffold_elaboration,
+    # The caller already knows which atoms the generator held fixed: use them, and skip
+    # the per-mode extraction entirely. Re-deriving the mask here while the interpolant
+    # ran on a hand-picked selection is what made the filter reject every molecule.
+    #
+    # Otherwise extract the expected substructure mask based on mode. For modes that
+    # REPLACE a structural motif (scaffold_hopping, scaffold_elaboration,
     # linker_inpainting), we use invert_mask=True so the mask marks the FIXED atoms
     # — those are the atoms that must still be present in the generated molecule.
-    if inpainting_mode == "scaffold_hopping":
+    if fixed_atom_indices is not None:
+        num_ref_atoms = ref_mol.GetNumAtoms()
+        kept = sorted({int(i) for i in fixed_atom_indices})
+        out_of_range = [i for i in kept if not 0 <= i < num_ref_atoms]
+        if out_of_range:
+            raise ValueError(
+                f"fixed_atom_indices {out_of_range} are outside the reference molecule "
+                f"(0..{num_ref_atoms - 1}). The selection was made on a different atom "
+                "numbering than the reference this filter matches against (e.g. with "
+                "hydrogens included, or on a different molecule)."
+            )
+        if not kept:
+            # Everything was regenerated: no substructure is required of the result.
+            return True
+        expected_mask = torch.zeros(num_ref_atoms, dtype=torch.bool)
+        expected_mask[kept] = True
+    elif inpainting_mode == "scaffold_hopping":
         expected_mask = extract_scaffolds([ref_mol], invert_mask=True)[0]
     elif inpainting_mode == "scaffold_elaboration":
         expected_mask = extract_scaffold_elaboration(
