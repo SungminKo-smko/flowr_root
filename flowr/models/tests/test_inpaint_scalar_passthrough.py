@@ -15,10 +15,10 @@ pKi / pKd / pEC50 SD properties, whose `if "affinity" in output` guard never fir
 Affinity and docking score are per-MOLECULE scalars. Inpainting rewrites per-atom geometry
 and graph features; it has no bearing on a scalar property prediction, so both keys pass
 through unchanged. The key names are the decoder's own: `pocket.LigandDecoder` emits
-`"affinity"` and `"docking_score"`. Only the affinity arm is live today -- nothing puts
-`"docking_score"` into a prediction dict, because `fm_pocket._get_predictions`
-(fm_pocket.py:1504) copies it under the wrong name `"docking"`, a separate upstream defect
--- so the docking_score tests below pin forward-looking behaviour.
+`"affinity"` and `"docking_score"`. `fm_pocket._get_predictions` used to copy the docking
+score under the wrong name `"docking"` and so never populated the docking_score arm here;
+that is fixed (see `test_get_predictions_scalar_keys.py`), so both arms are now fed by a
+checkpoint whose heads are on.
 
 Two halves to the contract, and the second is the one that keeps the fix inert:
 

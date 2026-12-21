@@ -1501,8 +1501,18 @@ class LigandPocketCFM(pl.LightningModule):
         }
         if "affinity" in out:
             predicted["affinity"] = out["affinity"]
-        if "docking" in out:
-            predicted["docking"] = out["docking"]
+        # The key is "docking_score", not "docking": that is the name `pocket.LigandDecoder`
+        # puts in its output dict (alongside "affinity"), and the name every other consumer
+        # of a prediction dict already uses -- `losses.compute_docking_loss`,
+        # `MolBuilder.extract_ligand_from_complex` and `MolBuilder.inpaint_molecule`. The
+        # old "docking" lookup matched nothing, so the docking head's prediction was
+        # silently dropped here on every inference path while affinity survived.
+        # The guard is on presence, and the decoder ALWAYS writes the key (`pocket.py:929`
+        # initialises `docking_pred = None`), so on a checkpoint with no docking head this
+        # now stores None where the key used to be absent. That is exactly how "affinity"
+        # above already behaves, and every consumer guards on presence or `is None`.
+        if "docking_score" in out:
+            predicted["docking_score"] = out["docking_score"]
         if hybridization_probs is not None:
             predicted["hybridization"] = hybridization_probs
         if self.predict_interactions or self.flow_interactions:

@@ -2518,6 +2518,26 @@ class _GenerationConfig:
     previous_smiles: Optional[List[str]] = None
 
 
+def _sanitize_keeping_refs(mols: List[Any], ref_mols: Optional[List[Any]], **kwargs):
+    """Run one ``smolRD.sanitize_list`` pass, keeping ``ref_mols`` row-aligned.
+
+    ``sanitize_list`` filters a ``ref_mols`` list in lockstep with the molecules and
+    hands back both, but it short-circuits with a bare ``[]`` instead of that pair when
+    nothing survives (``flowr/util/rdkit.py:1048`` and ``:1098``) -- an all-invalid
+    batch is a normal state for the sampling loop, so the pair is unpacked only once
+    something came back. ``ref_mols`` is ``None`` whenever substructure filtering is
+    off; that case must reach ``sanitize_list`` without a ``ref_mols`` argument, since
+    passing one changes the return shape.
+    """
+    if ref_mols is None:
+        return smolRD.sanitize_list(mols, **kwargs), None
+    out = smolRD.sanitize_list(mols, ref_mols=ref_mols, **kwargs)
+    if not out:
+        return [], []
+    kept_mols, kept_refs = out
+    return kept_mols, kept_refs
+
+
 def _run_flowr_generation(  # NOSONAR
     job: Dict[str, Any],
     config: _GenerationConfig,
@@ -2865,14 +2885,16 @@ def _run_flowr_generation(  # NOSONAR
                     )
 
                 if filter_valid_unique:
-                    gen_ligs_batch = smolRD.sanitize_list(
+                    gen_ligs_batch, ref_ligs_batch = _sanitize_keeping_refs(
                         gen_ligs_batch,
+                        ref_ligs_batch,
                         filter_uniqueness=False,
                         sanitize=True,
                     )
                     _valid_count += len(gen_ligs_batch)
-                    gen_ligs_batch = smolRD.sanitize_list(
+                    gen_ligs_batch, ref_ligs_batch = _sanitize_keeping_refs(
                         gen_ligs_batch,
+                        ref_ligs_batch,
                         filter_uniqueness=True,
                         sanitize=False,
                     )
@@ -2886,10 +2908,20 @@ def _run_flowr_generation(  # NOSONAR
                     if num_before_sub > 0:
                         filtered = False
                         if ref_ligs_batch:
+                            # `ref_ligs_batch` was built index-aligned with the batch as
+                            # generated and carried through the validity and uniqueness
+                            # passes by `_sanitize_keeping_refs`, so row j here is still
+                            # the reference row j's molecule came from. Keep it that way:
+                            # `sanitize_list` only ever DROPS and preserves order, so the
+                            # two lists stay aligned as long as both go through the same
+                            # call. The match itself is topological -- it carves the
+                            # reference by atom index and calls `HasSubstructMatch`
+                            # (`flowr/gen/utils.py:422`), never reading a conformer --
+                            # which is why a reference's pose cannot decide a verdict.
                             try:
                                 gen_ligs_batch = gen_util.filter_substructure(
                                     gen_ligs_batch,
-                                    ref_ligs_batch[: len(gen_ligs_batch)],
+                                    ref_ligs_batch,
                                     inpainting_mode=inpainting_mode,
                                     substructure_query=args.substructure,
                                     max_fragment_cuts=3,

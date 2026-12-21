@@ -1366,10 +1366,11 @@ class MolBuilder:
         # inpainting rewrites per-atom geometry and graph features and has no bearing on
         # them, so they pass through untouched. Key names are the decoder's own
         # (`pocket.LigandDecoder` emits "affinity" and "docking_score"), matching
-        # `extract_ligand_from_complex` above. Only the affinity arm is live today: nothing
-        # puts "docking_score" into a prediction dict, because `fm_pocket._get_predictions`
-        # (fm_pocket.py:1504) copies it under the wrong name "docking" -- a separate upstream
-        # defect -- so this arm is forward-looking. Guarded on presence, never
+        # `extract_ligand_from_complex` above and `fm_pocket._get_predictions`, which used to
+        # copy the docking score under the wrong name "docking" and so never populated this
+        # arm; that is fixed, so both arms are live for a checkpoint whose heads are on.
+        # Nothing downstream writes the docking score to an SD property yet, so the value
+        # reaches the prediction dict and stops there. Guarded on presence, never
         # `.get(..., None)`: this method also runs on `curr` and `cond_batch` (see
         # `fm_pocket._generate`), which carry no such keys, and inserting a None where there
         # was no key would defeat the `if "affinity" in output` guard in `flowr.gen.generate`.

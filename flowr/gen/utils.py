@@ -250,6 +250,24 @@ def filter_substructure(
     Returns:
         Filtered list of generated molecules
     """
+    if inpainting_mode == "fragment_inpainting" and fixed_atom_indices is None:
+        # See `check_substructure_match`: the fragment the generator replaced was drawn
+        # with `random.choice` and is not recoverable from the reference, so the check
+        # re-draws it. Both draws range over the SAME NESTED set of MMPA fragments, which
+        # makes the re-draw wrong in both directions: a compliant molecule is discarded
+        # when the filter names a fragment the generator kept, and a non-compliant one is
+        # let through when the filter names a LARGE fragment, because the complement it
+        # then requires is a small remainder that survives almost any rewrite. The
+        # resulting match rate is therefore neither a lower nor an upper bound.
+        print(
+            "Warning: fragment_inpainting selects the fragment to replace at random per "
+            "molecule, and that choice is not recorded in the batch. The substructure "
+            "check re-draws it from the same nested fragment set, so the reported match "
+            "rate bounds compliance in neither direction: compliant molecules may be "
+            "discarded, and molecules that destroyed the conditioned atoms may be kept. "
+            "Pass fixed_atom_indices to check exactly."
+        )
+
     filtered_ligs = []
     for ref_mol, gen_mol in zip(ref_mols, gen_ligs):
         if check_substructure_match(
@@ -264,6 +282,14 @@ def filter_substructure(
         ):
             filtered_ligs.append(gen_mol)
     return filtered_ligs
+
+
+# Set the first time ``check_substructure_match`` finds no extractable fragment, so the
+# warning is emitted once per process instead of once per molecule. A plain flag rather
+# than ``warnings.warn``: ``flowr/util/metrics.py`` installs a blanket
+# ``simplefilter("ignore", UserWarning)`` at import time, which would drop the message
+# entirely on any path that imports it, and silence is worse here than volume.
+_WARNED_NO_FRAGMENT_EXTRACTED = False
 
 
 def check_substructure_match(
@@ -351,7 +377,80 @@ def check_substructure_match(
             [ref_mol], ring_system_index=ring_system_index
         )[0]
     elif inpainting_mode == "fragment_inpainting":
-        expected_mask = extract_fragments([ref_mol], maxCuts=max_fragment_cuts)[0]
+        # ``fragment_inpainting`` is a LOCAL mode (``local_modes`` in
+        # ``flowr/data/interpolate.py``). The interpolant INVERTS the extracted mask
+        # before it builds the prior -- "For local modes, INVERT mask (generate selected
+        # part, keep rest)" in ``_determine_modes_and_extract_masks`` -- so the generator
+        # holds fixed *everything except* the selected fragment and regenerates the
+        # fragment itself. Without the same inversion here the filter demanded the one
+        # fragment the generator was told to replace: it kept exactly the molecules that
+        # ignored the request and threw away the ones that obeyed it.
+        #
+        # LIMITATION, still present: which fragment gets selected is a ``random.choice``
+        # over the molecule's MMPA fragments (``fragment_per_mol`` in interpolate.py),
+        # drawn per row of the batch from the global ``random`` module. The call below is
+        # an independent draw over that SAME set, and the set is NESTED: MMPA offers a
+        # one-cut fragment together with the multi-cut fragments that contain it, so two
+        # draws on one reference can name fragments of very different size. The polarity
+        # is now right in kind, but the verdict is exact only when the two draws coincide.
+        # Otherwise the check is unreliable in BOTH directions:
+        #   * too strict -- the filter drew a SMALL fragment, so the complement it requires
+        #     contains atoms the generator was free to regenerate, and a molecule that did
+        #     exactly what was asked is rejected;
+        #   * too permissive -- the filter drew a LARGE fragment, so the complement it
+        #     requires is only the small remainder, in the limit a single atom. That
+        #     remainder survives almost any rewrite, so a molecule that destroyed most of
+        #     what the generator actually held fixed is accepted.
+        # Do not read this check as one-sided: the match rate is neither a lower nor an
+        # upper bound on compliance. Both arms are pinned on a nested-fragment reference in
+        # ``flowr/gen/tests/test_fragment_inpainting_polarity.py``.
+        #
+        # It is still a strict improvement on the pre-fix behaviour, which inverted the
+        # requirement for EVERY reference and so kept precisely the molecules that ignored
+        # the request. When the reference admits exactly ONE fragment the two draws cannot
+        # diverge and the verdict is exact; when the candidate fragments are mutually
+        # disjoint complements the error is confined to the over-strict arm. Only a nested
+        # set opens the false-acceptance path, and only ``fixed_atom_indices`` closes it.
+        #
+        # The generator's real mask cannot be recovered here. ``fuse_fragments`` rebuilds
+        # the prior as [fixed atoms][variable atoms] and sets its ``fragment_mask`` to
+        # ``[True] * N_fixed + [False] * N_var``, so what reaches the entrypoint in
+        # ``prior["fragment_mask"]`` says how many reference atoms were kept but no longer
+        # says *which* ones. Callers that do know must pass ``fixed_atom_indices``.
+        replaced_mask = extract_fragments(
+            [ref_mol], maxCuts=max_fragment_cuts, fragment_mode="fragment"
+        )[0]
+        if not replaced_mask.any():
+            # ``extract_fragments`` returns an all-False mask for three different reasons:
+            # MMPA found no cuttable bond, ``_sanitize_or_fix_aromaticity`` failed on the
+            # reference, or every candidate was dropped from ``valid_frags``. Which one
+            # applied is not visible from the mask, so the message below does not claim
+            # one -- the earlier wording asserted a de novo fallback, which is only the
+            # downstream consequence and only when the interpolant was reached at all.
+            #
+            # What IS known: the mask is empty for any RNG state, so the generator's own
+            # ``extract_fragments`` call saw the same empty selection. Inverted for this
+            # local mode that becomes "every atom fixed", which drives
+            # ``_build_inference_prior`` into its ``N_variable == 0`` branch (it prints
+            # "All atoms are marked as fixed, nothing to generate. Falling back to de
+            # novo." and hands back an empty ``fragment_mask``). Nothing was conditioned
+            # on, so nothing may be required of the result. (Before the inversion this
+            # case fell into the "No substructure found" raise below.)
+            #
+            # Printed once per process: this function runs per MOLECULE, so a batch of 100
+            # against the same uncuttable reference used to emit 100 identical lines.
+            global _WARNED_NO_FRAGMENT_EXTRACTED
+            if not _WARNED_NO_FRAGMENT_EXTRACTED:
+                _WARNED_NO_FRAGMENT_EXTRACTED = True
+                print(
+                    "Warning: no fragment could be extracted from the reference for "
+                    "fragment_inpainting (no cuttable bond, unsanitizable reference, or "
+                    "no valid fragment). The generator's own selection was empty too, so "
+                    "nothing was conditioned on and no substructure is required of the "
+                    "result. Further occurrences are not reported."
+                )
+            return True
+        expected_mask = ~replaced_mask
     elif inpainting_mode == "substructure_inpainting":
         if substructure_query is None:
             raise ValueError(
@@ -366,7 +465,20 @@ def check_substructure_match(
         return True
     elif inpainting_mode == "fragment_growing":
         # For fragment growing, the entire input ligand IS the fragment to preserve
-        # All atoms should be fixed, so the mask is all True
+        # All atoms should be fixed, so the mask is all True.
+        #
+        # This is exactly what the generator does when ``--grow_size`` is given: the
+        # interpolant then sets ``mask = torch.ones(...)``. With ``grow_size = None`` it
+        # instead fixes ONE randomly chosen MMPA fragment
+        # (``extract_fragments(..., fragment_mode="single")``) and regenerates the rest,
+        # so this requirement is strictly stronger than what was asked and will reject
+        # molecules that complied. That asymmetry is kept deliberately: mirroring the
+        # ``grow_size is None`` branch would mean re-drawing that random fragment from an
+        # independent RNG state, which would make the check unsound (it could accept a
+        # molecule that preserved a different fragment than the generator kept) instead of
+        # merely over-strict. Over-strict never admits a non-compliant molecule, so the
+        # guarantee the flag exists to provide is preserved. In practice the flag pair is
+        # only meaningful with ``--grow_size`` set; FLOWR.ui always sends one.
         expected_mask = torch.ones(ref_mol.GetNumAtoms(), dtype=torch.bool)
     else:
         raise ValueError(f"Unknown inpainting mode: {inpainting_mode}")
