@@ -1361,6 +1361,21 @@ class MolBuilder:
         }
         if keep_interactions and "interactions" in prediction:
             out["interactions"] = prediction["interactions"]
+        # `out` is a FRESH dict, so anything inpainting does not own is dropped unless it is
+        # carried over explicitly. Affinity and docking score are per-MOLECULE scalars:
+        # inpainting rewrites per-atom geometry and graph features and has no bearing on
+        # them, so they pass through untouched. Key names are the decoder's own
+        # (`pocket.LigandDecoder` emits "affinity" and "docking_score"), matching
+        # `extract_ligand_from_complex` above. Only the affinity arm is live today: nothing
+        # puts "docking_score" into a prediction dict, because `fm_pocket._get_predictions`
+        # (fm_pocket.py:1504) copies it under the wrong name "docking" -- a separate upstream
+        # defect -- so this arm is forward-looking. Guarded on presence, never
+        # `.get(..., None)`: this method also runs on `curr` and `cond_batch` (see
+        # `fm_pocket._generate`), which carry no such keys, and inserting a None where there
+        # was no key would defeat the `if "affinity" in output` guard in `flowr.gen.generate`.
+        for key in ("affinity", "docking_score"):
+            if key in prediction:
+                out[key] = prediction[key]
 
         return out
 

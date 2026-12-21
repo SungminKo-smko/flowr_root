@@ -444,6 +444,21 @@ class ScoringPlacementTests(unittest.TestCase):
         self.assertIn("inpainting_mode", restored)
         self.assertIn("inpainting_mode_inf", restored)
 
+    def test_the_prop_read_back_is_guarded_against_non_finite_values(self):
+        """Pinned on the AST too, because the behavioural test needs examples/.
+
+        UnusableReferenceValueTests below proves what the guard DOES; this one
+        survives a checkout without the fixtures, where that class is skipped
+        and the regression would otherwise ship unnoticed.
+        """
+        fn = _function(WORKER_TREE, "_predict_reference_affinity")
+        self.assertTrue(
+            _calls_named(fn, "isfinite"),
+            "the affinity values read off the scored mol are no longer checked "
+            "for finiteness; float('nan') parses without raising and Starlette "
+            "refuses the response that carries it",
+        )
+
     def test_the_cost_is_reported_in_the_run_metrics(self):
         """"Measure it if you can" -- so it is measured on every run, not once.
 
@@ -492,11 +507,15 @@ class _StubModel:
     this path that needs a GPU, and the only part a stub can stand in for.
     """
 
-    def __init__(self, builder, predict_affinity=True):
+    def __init__(self, builder, predict_affinity=True, values=None):
         import torch
 
         self._torch = torch
         self.builder = builder
+        # What the four heads "predict". Overridden by the tests that need a
+        # head to come back broken; a str is passed through to SetProp
+        # untouched, which is the only way to reach the unparseable branch.
+        self._values = _VALUES if values is None else values
         self.coord_scale = 1.0
         # As _run_flowr_generation leaves them for an inpainting run: the scoring
         # pass has to turn them off and put them back.
@@ -519,22 +538,17 @@ class _StubModel:
             "coords": ligand_data["coords"],
             "mask": ligand_data["mask"],
             "affinity": {
-                k: self._torch.full((n,), float(v)) for k, v in _VALUES.items()
+                k: v if isinstance(v, str) else self._torch.full((n,), float(v))
+                for k, v in self._values.items()
             },
         }
 
 
-@unittest.skipIf(worker is None, "flowr_vis worker needs the `vis` extra")
-@unittest.skipUnless(
-    (EXAMPLES / "tyk2_protein.pdb").is_file(), "examples/ fixtures are missing"
-)
-class PlumbingTests(unittest.TestCase):
-    """The pocket, the dataloader and the prop read-back, actually executed.
+class _ScoresTheReferenceForReal:
+    """Drives _predict_reference_affinity() end to end against _StubModel.
 
-    This is the test that catches the realistic breakage: one key missing from
-    the Namespace _predict_reference_affinity() builds, or an interpolant
-    configured so the posterior no longer carries what predict_affinity_batch
-    reads off it. Everything here runs on CPU in about a second.
+    A mixin, not a base TestCase, so the two classes below share one pocket
+    build and one vocabulary rather than two copies of this boilerplate.
     """
 
     @classmethod
@@ -583,6 +597,20 @@ class PlumbingTests(unittest.TestCase):
                 None,
                 None,
             )
+
+
+@unittest.skipIf(worker is None, "flowr_vis worker needs the `vis` extra")
+@unittest.skipUnless(
+    (EXAMPLES / "tyk2_protein.pdb").is_file(), "examples/ fixtures are missing"
+)
+class PlumbingTests(_ScoresTheReferenceForReal, unittest.TestCase):
+    """The pocket, the dataloader and the prop read-back, actually executed.
+
+    This is the test that catches the realistic breakage: one key missing from
+    the Namespace _predict_reference_affinity() builds, or an interpolant
+    configured so the posterior no longer carries what predict_affinity_batch
+    reads off it. Everything here runs on CPU in about a second.
+    """
 
     def test_all_four_values_come_back_keyed_as_the_results_are(self):
         model = _StubModel(self.builder)
@@ -687,6 +715,101 @@ class PlumbingTests(unittest.TestCase):
                 None,
                 None,
             )
+
+
+# ---------------------------------------------------------------------------
+#  Values that must not be passed on
+# ---------------------------------------------------------------------------
+
+
+@unittest.skipIf(worker is None, "flowr_vis worker needs the `vis` extra")
+@unittest.skipUnless(
+    (EXAMPLES / "tyk2_protein.pdb").is_file(), "examples/ fixtures are missing"
+)
+class UnusableReferenceValueTests(_ScoresTheReferenceForReal, unittest.TestCase):
+    """A head that returns NaN must not take the response down with it.
+
+    ``predict_affinity_batch`` writes every prediction through
+    ``mol.SetProp(key, str(val))``, so a NaN arrives here as the string "nan" --
+    which ``float()`` parses WITHOUT raising. It therefore slips past
+    ``except (ValueError, TypeError)``, and ``round(float("nan"), 4)`` is NaN
+    rather than an OverflowError, so the unguarded loop put it straight into the
+    answer. Starlette's ``JSONResponse`` then refuses the whole payload with
+    ValueError("Out of range float values are not JSON compliant"), which is why
+    key absence alone is not the thing worth asserting: the last test here
+    serialises for real.
+
+    Same hazard and same guard as _build_result_dicts() on the generated
+    molecules (tests/test_generated_affinity.py).
+    """
+
+    def _answer(self, **values):
+        full = dict.fromkeys(worker._AFFINITY_KEYS, 0.0)
+        full.update(values)
+        return self._score(_StubModel(self.builder, values=full))
+
+    def test_a_nan_head_yields_no_key_for_itself(self):
+        answer = self._answer(pic50=float("nan"))
+        self.assertEqual("ok", answer["status"])
+        self.assertNotIn(
+            "pic50",
+            answer["values"],
+            "absent, not None: the card and the plot pick the lead key off the "
+            "keys that are PRESENT, and a None there draws an empty row",
+        )
+        self.assertEqual({"pki", "pkd", "pec50"}, set(answer["values"]))
+
+    def test_inf_and_minus_inf_are_skipped_the_same_way(self):
+        for bad in (float("inf"), float("-inf")):
+            with self.subTest(value=bad):
+                answer = self._answer(pic50=bad)
+                self.assertEqual("ok", answer["status"])
+                self.assertNotIn("pic50", answer["values"])
+
+    def test_an_unparseable_value_is_still_skipped(self):
+        # The pre-existing except-clause behaviour, pinned so that reshaping the
+        # loop around isfinite() does not quietly lose it.
+        answer = self._answer(pic50="abc")
+        self.assertEqual("ok", answer["status"])
+        self.assertNotIn("pic50", answer["values"])
+
+    def test_a_usable_value_still_round_trips_to_four_places(self):
+        answer = self._answer(pic50=7.1234567)
+        self.assertEqual(7.1235, answer["values"]["pic50"])
+
+    def test_every_head_non_finite_reports_failed_rather_than_an_empty_ok(self):
+        """What the `if not values:` branch does once nothing survives the guard.
+
+        Before the guard this case returned status "ok" carrying four NaNs; now
+        every key is skipped, `values` is empty, and the existing branch turns it
+        into the same "failed" the rest of this path already uses. That is the
+        right answer -- the molecules are untouched, the card draws its
+        "pred. failed" chip with the detail in the tooltip, and
+        _run_flowr_generation appends "Reference affinity not predicted: ..." to
+        the metrics panel. No caller treats "failed" as fatal: worker.py only
+        branches on status == "ok", and app.js's _refPredValue() /
+        _refCardAffHtml() do the same.
+        """
+        answer = self._answer(**dict.fromkeys(worker._AFFINITY_KEYS, float("nan")))
+        self.assertEqual("failed", answer["status"])
+        self.assertIsNone(answer["values"])
+        self.assertEqual("the affinity head produced no usable value", answer["detail"])
+        self.assertEqual(6.0, answer["pocket_cutoff"], "provenance still rides along")
+
+    def test_the_answer_survives_json_serialisation(self):
+        """The failure this guard exists for, reproduced rather than reasoned about.
+
+        /job/{id} hands this dict back inside the completed job, so one NaN here
+        used to raise out of the response and take the finished molecules with it.
+        """
+        from starlette.responses import JSONResponse
+
+        for bad in (float("nan"), float("inf"), float("-inf"), "abc"):
+            with self.subTest(value=bad):
+                answer = self._answer(pic50=bad)
+                JSONResponse({"ref_pred_affinity": answer})  # must not raise
+        all_bad = self._answer(**dict.fromkeys(worker._AFFINITY_KEYS, float("nan")))
+        JSONResponse({"ref_pred_affinity": all_bad})  # must not raise either
 
 
 # ---------------------------------------------------------------------------

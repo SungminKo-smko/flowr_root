@@ -22,6 +22,7 @@ the results as JSON.
 import gc
 import io
 import logging
+import math
 import os
 import re as _re
 import shutil
@@ -1506,14 +1507,23 @@ def _build_result_dicts(  # NOSONAR
                 }
             )
 
-            # Extract affinity predictions if present
+            # Extract affinity predictions if present.
+            # The isfinite() guard is load-bearing, not defensive noise:
+            # float("nan") / float("inf") parse WITHOUT raising, so they slip
+            # past the except clause and into the response dict -- and Starlette's
+            # JSONResponse then raises ValueError("Out of range float values are
+            # not JSON compliant"), killing the ENTIRE job payload rather than
+            # one cell. A skipped key is simply absent, which the frontend
+            # already handles.
             if extract_affinity:
                 for aff_key in ("pic50", "pki", "pkd", "pec50"):
                     if mol.HasProp(aff_key):
                         try:
-                            props[aff_key] = round(float(mol.GetProp(aff_key)), 4)
+                            aff_val = float(mol.GetProp(aff_key))
                         except (ValueError, TypeError):
-                            pass
+                            continue
+                        if math.isfinite(aff_val):
+                            props[aff_key] = round(aff_val, 4)
 
             results.append(
                 {
@@ -1981,9 +1991,14 @@ def _predict_reference_affinity(  # NOSONAR
     for key in _AFFINITY_KEYS:
         if mol.HasProp(key):
             try:
-                values[key] = round(float(mol.GetProp(key)), 4)
+                value = float(mol.GetProp(key))
             except (ValueError, TypeError):
-                pass
+                continue
+            # NaN/inf parse without raising, so only isfinite() stops them, and
+            # Starlette's JSONResponse refuses them outright. Same guard and
+            # same reason as _build_result_dicts(); the comment is there.
+            if math.isfinite(value):
+                values[key] = round(value, 4)
     if not values:
         return {
             "status": "failed",
